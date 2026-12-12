@@ -1,0 +1,37 @@
+From 1d7a7c92704ebf28c14aad47d8d5acbe0d7d6b17 Mon Sep 17 00:00:00 2001
+From: x <a@b>
+Date: Sat, 12 Dec 2026 12:27:11 +0000
+Subject: [PATCH] ARM: msm: Q20: flipped buffers reach RGB1 in DSI video mode
+
+In video mode a frame does not kick the MDP, and it skipped the RGB1
+address update too: Android's flips never showed and the boot picture
+stayed.  Write the flipped buffer and wait one frame time.
+---
+ arch/arm/mach-msm/board-q20-display.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index 64f48007..e84872be 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -2215,9 +2215,16 @@ static int q20_fb_frame(bool verbose)
+ 	if (!q->mdp_ready || !q->dsi_ready)
+ 		return -ENODEV;
+ 	if (q->video_on) {
+-		/* video mode: the timing generator fetches every frame by itself */
++		/*
++		 * video mode: the timing generator fetches every frame by itself.
++		 * A flipped buffer goes to RGB1 here; the flush takes it at the
++		 * next vsync, so wait one frame time (60 Hz) as a kick would.
++		 */
+ 		if (q->mdp_path)
+ 			q20_fb_fill_shadow();
++		else
++			q20_fb_scan_apply();
++		usleep_range(16700, 17000);
+ 		q->frames++;
+ 		q->frame_ok++;
+ 		return 0;
+-- 
+2.43.0
+
