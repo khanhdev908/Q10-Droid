@@ -1,0 +1,91 @@
+From 943e6ee42aae7eb35760702f82700a0e8055315f Mon Sep 17 00:00:00 2001
+From: x <a@b>
+Date: Sat, 12 Dec 2026 10:57:33 +0000
+Subject: [PATCH] ARM: msm: Q20: DCS commands in video mode, PMIC sysfs up to
+ 0x3ff
+
+The DSI wait for idle no longer counts the video engine while video
+mode is on, so commands go out in the blanking as on BB10, and a host
+reset after a failed read turns video mode back on.  The ssbi sysfs
+file reaches 0x200-0x3ff (the Q10 has a block at 0x270-0x27f that
+BB10 turns on with the screen).
+---
+ arch/arm/mach-msm/board-q20-display.c | 20 +++++++++++++-------
+ 1 file changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index 793cc638..deaf1d7b 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -1368,11 +1368,12 @@ static void q20_fb_dsi_ulps_guard(const char *who)
+ static int q20_fb_dsi_wait_idle(const char *who, int ms)
+ {
+ 	unsigned long end = jiffies + msecs_to_jiffies(ms);
+-	u32 st;
++	/* in video mode the video engine is always busy: commands go out in the blanking */
++	u32 st, busy = q20fb.video_on ? 0x7 : 0xf;
+ 
+ 	for (;;) {
+ 		st = dsi_r(DSI_STATUS);
+-		if (!(st & 0xf))
++		if (!(st & busy))
+ 			return 0;
+ 		if (!time_before(jiffies, end))
+ 			break;
+@@ -1825,27 +1826,31 @@ static int q20_fb_step_mdp(void);
+  * device: the refresh stopped after two).  Reads are optional, frames
+  * are not: set the host, and MDP if it was set up, up again.
+  */
++static int q20_fb_step_video(void);
+ static void q20_fb_dsi_rehost(const char *what)
+ {
+ 	struct q20_fb_dev *q = &q20fb;
+-	bool mdp = q->mdp_ready;
+-	u32 st = 0;
++	bool mdp = q->mdp_ready, video = q->video_on;
++	u32 st = 0, busy = video ? 0x7 : 0xf;
+ 	int n, rc;
+ 
+ 	if (!q->dsi_ready)
+ 		return;
+ 	for (n = 0; n < 100; n++) {
+ 		st = dsi_r(DSI_STATUS);
+-		if (!(st & 0xf))
++		if (!(st & busy))
+ 			return;
+ 		usleep_range(500, 700);
+ 	}
+ 	q->rehost++;
+ 	pr_warn("%s: the failed read left the DSI host busy (STATUS 0x%08x): running dsi%s again so that frames go on\n",
+ 		what, st, mdp ? " and mdp" : "");
++	q->video_on = false;
+ 	rc = q20_fb_step_dsi();
+ 	if (!rc && mdp)
+ 		rc = q20_fb_step_mdp();
++	if (!rc && mdp && video)
++		rc = q20_fb_step_video();
+ 	if (rc)
+ 		pr_err("%s: the host did not come up again (%d)\n", what, rc);
+ 	else
+@@ -3204,7 +3209,7 @@ static DEVICE_ATTR(dcs, S_IWUSR, NULL, q20_fb_dcs_store);
+ /*
+  * PMIC register access from the shell (SSBI bus of board-q20-tft.c), to find
+  * which supply the Q10 AMOLED needs:  echo "r 0c0" > ssbi   |   echo "w 0c0 ce" > ssbi
+- * Reads land in dmesg ("ssbi: 0c0 = ce").  Registers are 9-bit hex (0..1ff).
++ * Reads land in dmesg ("ssbi: 0c0 = ce").  Registers are hex 0..3ff, not 0x330, 0x339 or 0x..fc (BB10 pages there).
+  */
+ static ssize_t q20_fb_ssbi_store(struct device *dev, struct device_attribute *attr,
+ 				 const char *buf, size_t count)
+@@ -3226,7 +3231,8 @@ static ssize_t q20_fb_ssbi_store(struct device *dev, struct device_attribute *at
+ 	b = strchr(a, ' ');
+ 	if (b)
+ 		*b++ = 0;
+-	if (kstrtoul(a, 16, &reg) || reg > 0x1ff)
++	if (kstrtoul(a, 16, &reg) || reg > 0x3ff ||
++	    reg == 0x330 || reg == 0x339 || (reg & 0xff) == 0xfc)
+ 		return -EINVAL;
+ 	if (*p == 'w' && (!b || kstrtoul(skip_spaces(b), 16, &val) || val > 0xff))
+ 		return -EINVAL;
+-- 
+2.43.0
+
