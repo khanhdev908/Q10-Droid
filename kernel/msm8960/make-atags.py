@@ -571,10 +571,11 @@ def check(blob, opt):
         if w.startswith('q20_fb='):
             _v = w.split('=', 1)[1]
             _steps = ('snap', 'clk', 'smmu', 'smmu-ro', 'dsi', 'mdp', 'mdp-reset', 'bars', 'logo', 'frame', 'rddpm', 'id',
-                      'window', 'reset', 'panel-init', 'sleepout', 'dispon', 'fb', 'auto', 'noauto')
-            if (_v not in ('off', 'manual', 'takeover', 'reinit', 'takeover,bars', 'reinit,bars')
+                      'window', 'reset', 'panel-init', 'sleepout', 'dispon', 'fb', 'auto', 'noauto',
+                      'ulps-exit', 'te', 'hsclk', 'video', 'novideo')
+            if (_v not in ('off', 'manual', 'takeover', 'reinit', 'takeover,bars', 'reinit,bars', 'q10', 'q10,bars')
                     and not (_v and all(x in _steps for x in _v.split('+')))):
-                errs.append('q20_fb must be off, manual, takeover, reinit, takeover,bars, reinit,bars or step names '
+                errs.append('q20_fb must be off, manual, takeover, reinit, takeover,bars, reinit,bars, q10, q10,bars or step names '
                             'joined with +: %s' % w)
         # board-q20-gpu.c: off, probe, kgsl, manual, manual-kgsl, or step names joined with +.
         if w.startswith('q20_gpu='):
