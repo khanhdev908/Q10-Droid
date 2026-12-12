@@ -1,0 +1,194 @@
+From 5db65e5526ee33bf89a11aa299fa199ada687075 Mon Sep 17 00:00:00 2001
+From: x <a@b>
+Date: Sat, 12 Dec 2026 03:06:41 +0000
+Subject: [PATCH] ARM: msm: Q20: DSI video mode steps for the Q10 Capella
+ AMOLED
+
+BB10 drives the Q10 panel in DSI video mode (DSI_CTRL 0x30000137,
+MDP DSI video timing generator on, 462 MHz bit clock).  Add the steps
+hsclk (continuous HS clock), video (BB10's DSI and MDP video timing)
+and novideo, and let rate take any bit clock from 300 to 600 MHz.
+---
+ arch/arm/mach-msm/board-q20-display.c | 124 +++++++++++++++++++++++++-
+ 1 file changed, 121 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index a3576eaf..793cc638 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -439,7 +439,7 @@ MODULE_PARM_DESC(path, "0: RGB1 -> mixer 0 -> DMA_P direct out; 1: DMA_P from an
+ 
+ static int q20_fb_rate = 474;
+ module_param_named(rate, q20_fb_rate, int, 0644);
+-MODULE_PARM_DESC(rate, "DSI bit clock in MHz: 474 or 431");
++MODULE_PARM_DESC(rate, "DSI bit clock in MHz (300-600): 474 and 431 have their own PHY timing, others use the nearer one; 462 is BB10's Q10 video mode");
+ 
+ static int q20_fb_clkset;
+ module_param_named(clkset, q20_fb_clkset, int, 0644);
+@@ -566,6 +566,7 @@ static struct q20_fb_dev {
+ 	char chain[160];
+ 
+ 	bool clk_ready, dsi_ready, mdp_ready, fb_registered, auto_refresh;
++	bool video_on;	/* the MDP timing generator streams DMA_P to the DSI video engine */
+ 	bool mdp_irq_on, dsi_irq_on, irq_storm;
+ 	bool frame_pending;	/* a kick is waiting for the DSI host's "MDP done" */
+ 	spinlock_t irq_lock;	/* DSI_INT_CTRL masks */
+@@ -1538,7 +1539,7 @@ static int q20_fb_step_ulps_exit(void)
+ static int q20_fb_step_dsi(void)
+ {
+ 	struct q20_fb_dev *q = &q20fb;
+-	const struct q20_dsi_phy *pd = (q20_fb_rate == 431) ? &q20_phy_431 : &q20_phy_474;
++	const struct q20_dsi_phy *pd = (q20_fb_rate < 452) ? &q20_phy_431 : &q20_phy_474;
+ 	u32 v, ctrl0, fbdiv, cc, i, n;
+ 	int rc;
+ 
+@@ -1671,7 +1672,9 @@ static int q20_fb_step_dsi(void)
+ 	 * MHz; bit clock = VCO / 2, byte clock = VCO / 16.  PLL_CTRL_10 is the
+ 	 * divider of the output that feeds the pixel and DSI core clocks.
+ 	 */
+-	fbdiv = (q20_fb_rate == 431 ? 431 : 474) * 2 / 2 - 1;
++	if (q20_fb_rate < 300 || q20_fb_rate > 600)
++		q20_fb_rate = 474;
++	fbdiv = q20_fb_rate * 2 / 2 - 1;
+ 	dsi_w(fbdiv & 0xff, DSI_PLL_CTRL(1));
+ 	dsi_w((dsi_r(DSI_PLL_CTRL(2)) & ~7u) | ((fbdiv >> 8) & 7), DSI_PLL_CTRL(2));
+ 	dsi_w((dsi_r(DSI_PLL_CTRL(3)) & ~0x3fu) | 26, DSI_PLL_CTRL(3));
+@@ -2205,6 +2208,14 @@ static int q20_fb_frame(bool verbose)
+ 
+ 	if (!q->mdp_ready || !q->dsi_ready)
+ 		return -ENODEV;
++	if (q->video_on) {
++		/* video mode: the timing generator fetches every frame by itself */
++		if (q->mdp_path)
++			q20_fb_fill_shadow();
++		q->frames++;
++		q->frame_ok++;
++		return 0;
++	}
+ 	q->frames++;
+ 	if (q20_fb_dsi_wait_idle("frame", 60)) {
+ 		q->frame_fail++;
+@@ -2873,6 +2884,110 @@ static int q20_fb_step_te(void)
+ 	return 0;
+ }
+ 
++/* ---- DSI video mode (Q10 Capella AMOLED) ------------------------------------------- */
++
++/*
++ * The BlackBerry Q10 panel (Samsung SMD "Capella" AMOLED) is driven by BB10
++ * in DSI video mode, not command mode as on the Classic.  These are the
++ * registers read on a running Q10 (BB10 10.3.3, screen on):
++ * 720x720, htotal 872, vtotal 737, 2 lanes RGB888, bit clock 462 MHz.
++ */
++static const u32 q20_dsi_video_regs[][2] = {
++	{ 0x0c, 0x10009130 },	/* VIDEO_MODE_CTRL */
++	{ 0x10, 0x31211101 },
++	{ 0x14, 0x3e2e1e0e },
++	{ 0x18, 0x00001900 },
++	{ 0x1c, 0x00000000 },
++	{ 0x20, 0x02d40004 },	/* ACTIVE_H */
++	{ 0x24, 0x02d30003 },	/* ACTIVE_V */
++	{ 0x28, 0x02df0367 },	/* TOTAL */
++	{ 0x2c, 0x00020000 },	/* HSYNC */
++	{ 0x30, 0x00000000 },	/* VSYNC */
++	{ 0x34, 0x00010000 },	/* VSYNC_VPOS */
++};
++
++#define Q20_MDP_DSI_VIDEO	0xE0000
++static const u32 q20_mdp_video_regs[][2] = {
++	{ 0x04, 0x03680002 },	/* hsync period 872, pulse 2 */
++	{ 0x08, 0x0009cb00 },	/* vsync period x hsync period */
++	{ 0x0c, 0x00000368 },	/* vsync pulse x hsync period */
++	{ 0x10, 0x02d30004 },	/* display hctl */
++	{ 0x14, 0x00000a38 },	/* display v start */
++	{ 0x18, 0x00099eb7 },	/* display v end */
++	{ 0x1c, 0x82d30004 },	/* active hctl */
++	{ 0x20, 0x00000000 },
++	{ 0x24, 0x00000000 },
++	{ 0x28, 0x00000000 },	/* border colour */
++	{ 0x2c, 0x800000ff },	/* underflow colour, recovery on */
++	{ 0x30, 0x00000000 },	/* hsync skew */
++	{ 0x38, 0x00000000 },	/* polarity */
++};
++
++/* continuous HS clock on the clock lane (BB10 keeps it running in video mode) */
++static int q20_fb_step_hsclk(void)
++{
++	struct q20_fb_dev *q = &q20fb;
++
++	if (!q->dsi_ready)
++		return -ENODEV;
++	dsi_w(dsi_r(DSI_LANE_CTRL) | BIT(28), DSI_LANE_CTRL);
++	pr_info("hsclk: LANE_CTRL 0x%08x\n", dsi_r(DSI_LANE_CTRL));
++	return 0;
++}
++
++static int q20_fb_step_video(void)
++{
++	struct q20_fb_dev *q = &q20fb;
++	u32 i, v;
++
++	if (!q->mdp_ready || !q->dsi_ready)
++		return -ENODEV;
++	q->auto_refresh = false;
++
++	/* the timing generator off while it is set up */
++	mdp_w(0, Q20_MDP_DSI_VIDEO);
++	usleep_range(20000, 21000);
++
++	for (i = 0; i < ARRAY_SIZE(q20_dsi_video_regs); i++)
++		dsi_w(q20_dsi_video_regs[i][1], q20_dsi_video_regs[i][0]);
++
++	/* mdp4_display_intf_sel(PRIMARY_INTF_SEL, DSI_VIDEO_INTF): BB10 has 0x49 */
++	v = mdp_r(MDP_DISP_INTF_SEL);
++	mdp_w((v & ~0xc3u) | 0x41, MDP_DISP_INTF_SEL);
++	/* mdp4_overlay_dmap_cfg(mfd, 1): pack MSB-aligned for the video path */
++	mdp_w(mdp_r(MDP_DMA_P_CFG) | BIT(7), MDP_DMA_P_CFG);
++
++	for (i = 0; i < ARRAY_SIZE(q20_mdp_video_regs); i++)
++		mdp_w(q20_mdp_video_regs[i][1], Q20_MDP_DSI_VIDEO + q20_mdp_video_regs[i][0]);
++
++	/* DSI_CTRL: video mode engine on next to the command engine (BB10: 0x30000137) */
++	dsi_w(dsi_r(DSI_CTRL) | BIT(1), DSI_CTRL);
++	q->video_on = true;
++	if (q->mdp_path)
++		q20_fb_fill_shadow();
++	mdp_w(1, Q20_MDP_DSI_VIDEO);
++	msleep(50);
++	pr_info("video: on: DSI CTRL 0x%08x VIDEO_CTRL 0x%08x STATUS 0x%08x INT 0x%08x LANE_CTRL 0x%08x; MDP INTF_SEL 0x%x DMA_P_CFG 0x%08x TG 0x%x INTR_STATUS 0x%x\n",
++		dsi_r(DSI_CTRL), dsi_r(0x0c), dsi_r(DSI_STATUS), dsi_r(DSI_INT_CTRL),
++		dsi_r(DSI_LANE_CTRL), mdp_r(MDP_DISP_INTF_SEL), mdp_r(MDP_DMA_P_CFG),
++		mdp_r(Q20_MDP_DSI_VIDEO), mdp_r(MDP_INTR_STATUS));
++	return 0;
++}
++
++static int q20_fb_step_novideo(void)
++{
++	struct q20_fb_dev *q = &q20fb;
++
++	if (!q->mdp_ready || !q->dsi_ready)
++		return -ENODEV;
++	mdp_w(0, Q20_MDP_DSI_VIDEO);
++	usleep_range(20000, 21000);
++	dsi_w(dsi_r(DSI_CTRL) & ~BIT(1), DSI_CTRL);
++	q->video_on = false;
++	pr_info("novideo: DSI CTRL 0x%08x\n", dsi_r(DSI_CTRL));
++	return 0;
++}
++
+ /* ---- chains --------------------------------------------------------------------------- */
+ 
+ static const struct q20_fb_step {
+@@ -2902,6 +3017,9 @@ static const struct q20_fb_step {
+ 	{ "auto",	q20_fb_step_auto },
+ 	{ "noauto",	q20_fb_step_noauto },
+ 	{ "te",		q20_fb_step_te },
++	{ "hsclk",	q20_fb_step_hsclk },
++	{ "video",	q20_fb_step_video },
++	{ "novideo",	q20_fb_step_novideo },
+ };
+ 
+ #define Q20_CHAIN_TAKEOVER	"clk+smmu+dsi+mdp+logo+frame+rddpm+fb"
+-- 
+2.43.0
+
