@@ -1,0 +1,64 @@
+From 9dbed141c1fb38fa294e93d76978ceb2d5838160 Mon Sep 17 00:00:00 2001
+From: x <a@b>
+Date: Sat, 12 Dec 2026 13:29:45 +0000
+Subject: [PATCH] ARM: msm: Q20: maXTouch X and Y as the chip reports them;
+ flip file swaps
+
+T9 ORIENT is applied inside the chip, so the Q10's orient 0x03 had X
+and Y swapped twice.  /sys/devices/platform/q20-touch/flip takes an s
+to swap the axes at run time.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+---
+ arch/arm/mach-msm/board-q20-input.c | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index 2fd8bc2b..2f7467d8 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -2180,8 +2180,6 @@ static int __init q20_mxt_probe(void)
+ 			return rc;
+ 		q20_touch_max_x = cfg[13] | (cfg[14] << 8);
+ 		q20_touch_max_y = cfg[24] | (cfg[25] << 8);
+-		if (cfg[1] & BIT(5))
+-			q20_touch_swap = !q20_touch_swap;
+ 		pr_info("q20: touch: T100 cfg1 0x%02x xrange %d yrange %d\n",
+ 			cfg[1], q20_touch_max_x, q20_touch_max_y);
+ 	} else {
+@@ -2198,8 +2196,10 @@ static int __init q20_mxt_probe(void)
+ 			q20_touch_max_x = 1023;
+ 		if (!q20_touch_max_y)
+ 			q20_touch_max_y = 1023;
+-		if (cfg[9] & 1)
+-			q20_touch_swap = !q20_touch_swap;
++		/*
++		 * ORIENT is applied by the chip itself: its X and Y already
++		 * are the screen's, so nothing is swapped here.
++		 */
+ 		q20_mxt_12bit = q20_touch_max_x >= 1024 ||
+ 				q20_touch_max_y >= 1024;
+ 		pr_info("q20: touch: T9 ctrl 0x%02x orient 0x%02x xrange %d yrange %d (%s-bit)\n",
+@@ -2581,13 +2581,17 @@ static ssize_t q20_touch_info_show(struct device *dev,
+ 	return len;
+ }
+ 
+-/* "x", "y", "xy" or "none": which axes are mirrored from now on. */
++/*
++ * "x", "y", "xy" or "none": which axes are mirrored from now on; an "s" in
++ * the word ("s", "xs", ...) also swaps X and Y.
++ */
+ static ssize_t q20_touch_flip_store(struct device *dev,
+ 				    struct device_attribute *attr,
+ 				    const char *buf, size_t count)
+ {
+ 	q20_touch_flipx = strchr(buf, 'x') != NULL;
+ 	q20_touch_flipy = strchr(buf, 'y') != NULL;
++	q20_touch_swap = strchr(buf, 's') != NULL;
+ 	return count;
+ }
+ 
+-- 
+2.43.0
+
