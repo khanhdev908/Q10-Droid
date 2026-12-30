@@ -1,5 +1,7 @@
 #!/bin/bash
-# Q10 handoff v2: kernel pets the TrustZone watchdog (no more reset/hang after a few minutes).
+# Q10 handoff v3: the kernel pets the TrustZone watchdog (no reset/hang after a few minutes).
+# The watchdog state must be exported right after a stock pet (tzbuf check MATCH), so the
+# steps that need it run in one go just after that pet.
 set -e
 
 SSH="$HOME/q10ssh"
@@ -10,7 +12,9 @@ PMEM="0xbfefb000"
 PARK="0xbff7b000"
 D=/var/rootdata/bb2droid
 T=/var/tzwdt-state
+P=/var/physmem-read
 BIDE=tzwdt-state.txt
+TZ="bide:$BIDE"
 
 echo "=== Reserve pmem ==="
 $SSH '/var/pmem-object reserve bb2droid_trace 80000'
@@ -21,11 +25,15 @@ if ! $SSH "test -x $T"; then
   [ -f bb10/tz-watchdog-state/out/tzwdt-state ] || DEVICE=q10 bb10/tz-watchdog-state/build.sh
   cat bb10/tz-watchdog-state/out/tzwdt-state | $SSH "cat > $T && chmod 755 $T"
 fi
+if ! $SSH "test -x $P"; then
+  echo "=== Push physmem-read ==="
+  [ -f bb10/physmem-read/out/physmem-read ] || DEVICE=q10 bb10/physmem-read/build.sh
+  cat bb10/physmem-read/out/physmem-read | $SSH "cat > $P && chmod 755 $P"
+fi
 
 echo ""
 echo "=== tzwdt-state status ==="
 $SSH "$T status" || { echo "tzwdt-state status lỗi: gửi output này cho Claude"; exit 1; }
-$SSH "$T export $D/$BIDE 16"
 
 for step in prep:$LOADER_CKSUM info dry mmucycle1 dry-mmucycle mmucycle2 mmucycle3 mmucycle4 mmucycle5; do
   name="${step%%:*}"
@@ -39,53 +47,51 @@ for step in prep:$LOADER_CKSUM info dry mmucycle1 dry-mmucycle mmucycle2 mmucycl
   fi
 done
 
-for mode in poll wfe; do
-  echo ""
-  if [ "$mode" = "poll" ]; then
-    echo "=== handoff-check ==="
-    $SSH "sh -s handoff-check $BUNDLE_CKSUM $PMEM $PARK bide:$BIDE left:0" < $STAGE
-  fi
-  echo ""
-  echo "=== handoff-dry $mode ==="
-  $SSH "sh -s handoff-dry $BUNDLE_CKSUM $PMEM $PARK $mode bide:$BIDE left:0" < $STAGE
-done
-
-echo ""
-echo "=== ALL DRY RUNS PASSED ==="
-
-P=/var/physmem-read
-if ! $SSH "test -x $P"; then
-  echo "=== Push physmem-read ==="
-  [ -f bb10/physmem-read/out/physmem-read ] || DEVICE=q10 bb10/physmem-read/build.sh
-  cat bb10/physmem-read/out/physmem-read | $SSH "cat > $P && chmod 755 $P"
-fi
-
 left_s() {
   $SSH "$T status" 2>/dev/null | sed -n 's/.* left_s=\([0-9]*\).*/\1/p' | head -1
 }
 
-echo ""
-echo "=== Chờ BB10 pet watchdog lần kế tiếp (tối đa 8 phút) — GIỮ MÀN Q10 SÁNG (chạm thường xuyên) ==="
-while :; do
-  L=$(left_s)
-  [ -n "$L" ] || { echo "  không đọc được left_s, thử lại..."; sleep 5; continue; }
-  if [ "$L" -ge 400 ]; then
-    echo "  vừa pet xong (còn ${L}s tới lần pet sau) -> handoff ngay"
-    break
+stage() {  # stage <step> [args]: run, fail the script unless rc=0
+  local out
+  out=$($SSH "sh -s $*" < $STAGE 2>&1) || true
+  echo "$out"
+  echo "$out" | grep -q "rc=0" || { echo "!!! bước '$1' không qua: gửi output trên cho Claude"; return 1; }
+}
+
+for attempt in 1 2 3; do
+  echo ""
+  echo "=== Lần $attempt: chờ BB10 pet watchdog (tối đa 8 phút) — CHẠM MÀN Q10 THƯỜNG XUYÊN ==="
+  last=""
+  while :; do
+    L=$(left_s)
+    if [ -z "$L" ]; then sleep 2; continue; fi
+    if [ -n "$last" ] && [ "$L" -gt "$last" ]; then
+      echo "  BB10 vừa pet (còn ${L}s tới lần sau)"; break
+    fi
+    last=$L
+    if [ "$L" -gt 30 ]; then echo "  còn ${L}s..."; sleep 15; else sleep 1; fi
+  done
+
+  OUT=$($SSH "$T export $D/$BIDE 16" 2>&1 || true)
+  echo "$OUT" | grep -E "RESULT|WARNING"
+  if ! echo "$OUT" | grep -q "EXPORTED token=MATCH"; then
+    echo "  export chưa MATCH, chờ lần pet sau"; continue
   fi
-  echo "  còn ${L}s tới lần pet kế tiếp... (chạm màn cho sáng)"
-  if [ "$L" -gt 20 ]; then sleep 10; else sleep 2; fi
+
+  stage handoff-check $BUNDLE_CKSUM $PMEM $PARK $TZ left:0 || exit 1
+  stage handoff-dry $BUNDLE_CKSUM $PMEM $PARK poll $TZ left:0 || exit 1
+  stage handoff-dry $BUNDLE_CKSUM $PMEM $PARK wfe $TZ left:0 || exit 1
+
+  echo ""
+  echo "=== Chờ panel BẬT (GPIO 97 = 0x3) ==="
+  until $SSH "$P peek 00801614 1 </dev/null" | grep -q '= 0x00000003'; do
+    echo "  panel đang TẮT, chạm màn hình Q10 cho sáng..."; sleep 1
+  done
+
+  echo ""
+  echo "=== HANDOFF THẬT (với trạng thái TZ watchdog) ==="
+  $SSH "cat /dev/emmc/sd0 >/dev/null 2>&1 </dev/null & sleep 3; $P peek 00801614 1 </dev/null; exec sh -s handoff $BUNDLE_CKSUM $PMEM $PARK wfe $TZ left:120" < $STAGE
+  exit 0
 done
-
-$SSH "$T export $D/$BIDE 16"
-
-echo ""
-echo "=== Chờ panel BẬT (GPIO 97 = 0x3) ==="
-until $SSH "$P peek 00801614 1 </dev/null" | grep -q '= 0x00000003'; do
-  echo "  panel đang TẮT, chạm màn hình Q10 cho sáng..."; sleep 1
-done
-echo "  panel đang BẬT."
-
-echo ""
-echo "=== HANDOFF THẬT (với trạng thái TZ watchdog) ==="
-$SSH "$P peek 00801614 1 </dev/null; cat /dev/emmc/sd0 >/dev/null 2>&1 </dev/null & sleep 3; $P peek 00801614 1 </dev/null; exec sh -s handoff $BUNDLE_CKSUM $PMEM $PARK wfe bide:$BIDE left:300" < $STAGE
+echo "!!! 3 lần export đều không MATCH: gửi output cho Claude"
+exit 1
