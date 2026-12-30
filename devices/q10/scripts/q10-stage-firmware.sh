@@ -11,7 +11,9 @@ SSH=${SSH:-$HOME/q10ssh}
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/lib/firmware/bcm/lte_coex" "$TMP/lib/firmware/bcm/wlan_performance" "$TMP/lib/firmware/bluetooth"
+echo "Listing the firmware on the phone (BB10 running, $SSH)..."
 for f in $($SSH 'cd /lib/firmware && ls bcm/*.bin bcm/*.ini bcm/*.cfg bcm/lte_coex/*.cfg bcm/wlan_performance/*.cfg bluetooth/*.hcd 2>/dev/null'); do
+	echo "  $f"
 	$SSH "cat /lib/firmware/$f" > "$TMP/lib/firmware/$f"
 done
 CAL=$($SSH 'ls -l /var/wlan 2>/dev/null' | sed -n 's#.*-> /lib/firmware/bcm/\(bcm_cfg_bcm4334_[A-Za-z0-9_]*\.ini\)$#\1#p' | sort -u)
