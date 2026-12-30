@@ -280,17 +280,6 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.nfc.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.xml \
     $(LOCAL_PATH)/nfc-q10/libnfc-nci.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nci.conf
 
-# The default wallpaper. Not a resource overlay: LineageOS's own is in the product partition's overlay, which wins over
-# this device's (vendor). WallpaperManager.openDefaultWallpaper reads this property first.
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/wallpaper/naples.webp:$(TARGET_COPY_OUT_SYSTEM)/media/naples-wallpaper.webp
-
-PRODUCT_SYSTEM_PROPERTIES += \
-    ro.config.wallpaper=/system/media/naples-wallpaper.webp
-
-# The clock widget of the default home screen (naplesclock/Android.bp).
-PRODUCT_PACKAGES += \
-    NaplesClock
 
 # ---------------------------------------------------------------------------
 # Feature declarations

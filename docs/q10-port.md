@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright The bb2droid Authors -->
 
-# BlackBerry Q10 port ("Naples"): what was found
+# BlackBerry Q10 port: what was found
 
 A port of bb2droid to the BlackBerry Q10. It boots LineageOS 19.1 (Android 12L) from the microSD card or, since
 2026-12-28, from files on the internal storage next to BB10 (see [Internal storage](#internal-storage)).
-Everything here was seen on **one phone**: SQN100-3, board R085 "Naples" Rev 16, BB10 10.3.3.3216, rooted with
+Everything here was seen on **one phone**: SQN100-3, board R085 Rev 16, BB10 10.3.3.3216, rooted with
 AutoRoot. Nothing was tried on a Classic with these changes.
 
 The facts were measured on the phone, or read from the programs of its own BB10 to make the hardware work with
@@ -154,7 +154,7 @@ The Q10's line nearly fills the 1024 bytes. Further words come from the kernel c
 
 ### Temperature
 
-The sensors need five calibration bytes that are different in every phone (`q20_tsens_cal=`). `naples.json` leaves them
+The sensors need five calibration bytes that are different in every phone (`q20_tsens_cal=`). `q10.json` leaves them
 out: the kernel then uses estimates. Your own are at 0x00700404 to 0x00700408 (QFPROM), one byte per sensor; read them
 under BB10.
 
@@ -176,7 +176,7 @@ These may not be passed on. Each one can be obtained by the owner of a phone.
 | GPU microcode `a225p5_pm4.fw` | No licence to distribute | In your own BB10: `/usr/lib/graphics/msm8960/pm4_microcode_a225_v2.fw` |
 | GPU microcode `a225_pm4.fw`, `a225_pfp.fw` | Has its own licence | The linux-firmware project, folder `qcom`. See `kernel/msm8960/README.md` and `LICENSES/LICENSE.qcom` |
 | Wi-Fi firmware | Broadcom's and BlackBerry's | In your own BB10: `/lib/firmware/bcm/firmware_bcm4334.bin` |
-| Wi-Fi calibration of the Q10 | BlackBerry's | In your own BB10: `/lib/firmware/bcm/bcm_cfg_bcm4334_naples_7.ini` |
+| Wi-Fi calibration of the Q10 | BlackBerry's | In your own BB10: the `/lib/firmware/bcm/bcm_cfg_bcm4334_*_7.ini` file that `/var/wlan` links to |
 | Bluetooth patch file | Broadcom's and BlackBerry's | In your own BB10: `/lib/firmware/bluetooth/BCM_BCM4334_R044_Nevada.hcd` |
 | Camera processor's program | Stored in the camera itself | Nothing to fetch. Leave it as it is |
 | BB10 SDK (NDK) files for the programs in `bb10/` | BlackBerry's | `docs/building.md` |
@@ -196,15 +196,14 @@ SHA-256 and never pass through the computer.
 
 | Path | Contents |
 |---|---|
-| `kernel/msm8960/patches/0158-…` to `0168-…` | Kernel patches (0163 is the boot picture) |
-| `kernel/msm8960/q10-naples.config` | Kernel configuration of the current build. The other `q10-*.config` files are earlier steps |
-| `devices/classic/boot/naples.json` | Boot configuration. **Not yet booted in this form** |
+| `kernel/msm8960/patches/0158-…` to `0168-…` | Kernel patches (0163, a boot picture, is left out) |
+| `kernel/msm8960/q10-full.config` | Kernel configuration of the current build. The other `q10-*.config` files are earlier steps |
+| `devices/classic/boot/q10.json` | Boot configuration. **Not yet booted in this form** |
 | `bb10/boot-chooser-q10/` | The boot chooser with the wake loop |
 | `devices/classic/android/device/q10-modules/` | Camera, headset and NFC bus drivers |
 | `devices/classic/android/device/nfc-q10/` | NFC HAL |
 | `devices/classic/android/device/modem/ril/gps-q20.c` | GPS HAL |
 | `devices/classic/android/device/q10camera/` | Camera app for a square screen |
-| `devices/classic/android/device/naplesclock/` | Clock widget |
 
 The device tree still uses the code name `classic`. This branch is made for the Q10: do not install it on a Classic. A
 clean device folder for the Q10 would be the next step.
@@ -213,8 +212,5 @@ clean device folder for the Q10 would be the next step.
 
 As in the rest of the repository ([NOTICE](../NOTICE)): Apache-2.0 for the project's code and the Android device tree,
 GPL-2.0-only for the kernel patches and the kernel modules in `q10-modules/`. Every file names its licence.
-
-The background picture of "Naples" (the default wallpaper and the boot picture) was made by the owner of this fork. It is
-under the same licences: Apache-2.0 as the wallpaper, GPL-2.0-only inside the kernel patch.
 
 The work was done with a lot of help from an AI coding assistant.

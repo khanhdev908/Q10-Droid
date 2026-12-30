@@ -3207,7 +3207,7 @@ class OneClick(Case):
         self.addCleanup(shutil.rmtree, aside, True)
         open(os.path.join(aside, 'events'), 'w').close()
         return phone.run('easy', '--userdata-gib', '1', '--release', W[release], *arguments, stdin=stdin,
-                         env={'B2D_TEST_GO_EVENTS': os.path.join(aside, 'events'), 'NAPLES_LANG': lang,
+                         env={'B2D_TEST_GO_EVENTS': os.path.join(aside, 'events'), 'Q10_LANG': lang,
                               'PYTHONIOENCODING': 'utf-8'})
 
     @staticmethod
@@ -3260,7 +3260,7 @@ class OneClick(Case):
         image = b'\1' * 4096
         for name, data in sorted(driver.items()):
             for number in range((len(data) + 4095) // 4096):
-                image += (b'NAPLES-GPU-PLACE %s %06d\n' % (name.encode(), number)).ljust(4096, b'.') + b'\2' * 4096
+                image += (b'Q10-GPU-PLACE %s %06d\n' % (name.encode(), number)).ljust(4096, b'.') + b'\2' * 4096
         release = os.path.join(folder, 'files')
         os.mkdir(release)
         assets = []

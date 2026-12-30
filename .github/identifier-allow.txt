@@ -51,10 +51,10 @@ tools/ims-probe/hosttest/test_imsd.py imei 1
 # Q10: the co-author line of two patch headers, and the placeholder serial number of the boot configuration.
 android/patches/packages_apps_Trebuchet-q20-no-grown-icon-without-animations.patch email 1
 android/patches/packages_apps_Trebuchet-q20-square-display-rotates-home.patch email 1
-devices/classic/boot/naples.json serial 1
+devices/classic/boot/q10.json serial 1
 # The internal-storage work and the Android 11 tree of giannoccarol's fork: placeholder serial numbers, placeholder
 # addresses and SELinux version strings, as in the lists of that fork.
-devices/classic/boot/naples-emmc.json serial 1
+devices/classic/boot/q10-emmc.json serial 1
 devices/classic/boot/default-emmc.json serial 1
 devices/classic/boot/development-emmc.json serial 1
 devices/classic/android-11/device/bluetooth/q20-bt-addr.sh mac 1

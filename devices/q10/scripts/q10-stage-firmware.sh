@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
 # Copies the Wi-Fi and Bluetooth files of YOUR Q10 (over ssh, BB10 running) into local/firmware/,
-# with the calibration text BB10 itself uses (naples_7 on a Q10) as vendor/etc/wifi/nvram_net.txt.
+# with the calibration text BB10 itself uses (the _7 file on a Q10) as vendor/etc/wifi/nvram_net.txt.
 # Then build Android with Q20_FIRMWARE_IN_IMAGE=true so the files are in the vendor image.
 #   sh devices/q10/scripts/q10-stage-firmware.sh          (repository root; SSH=~/q10ssh by default)
 # The files are BlackBerry's and Broadcom's: keep them on your machine, never commit them.

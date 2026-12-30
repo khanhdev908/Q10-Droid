@@ -11,7 +11,7 @@ import re
 from .transport import Refusal
 
 BLOCK = 4096
-MARK = re.compile(rb'NAPLES-GPU-PLACE (\S{1,100}) ([0-9]{6})\n')
+MARK = re.compile(rb'Q10-GPU-PLACE (\S{1,100}) ([0-9]{6})\n')
 
 
 def find_places(image):
@@ -22,7 +22,7 @@ def find_places(image):
             piece = source.read(BLOCK * 1024)
             if not piece:
                 return places
-            start = piece.find(b'NAPLES-GPU-PLACE ')
+            start = piece.find(b'Q10-GPU-PLACE ')
             while start >= 0:
                 found = MARK.match(piece, start)
                 if found and start % BLOCK == 0:
@@ -30,7 +30,7 @@ def find_places(image):
                     if key in places:
                         raise Refusal('release', 'A place for the driver is in the image twice: %s %d' % key)
                     places[key] = at + start
-                start = piece.find(b'NAPLES-GPU-PLACE ', start + 1)
+                start = piece.find(b'Q10-GPU-PLACE ', start + 1)
             at += len(piece)
 
 

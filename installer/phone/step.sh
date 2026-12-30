@@ -503,7 +503,7 @@ storage)
 	rec "storage result=ok storage=$1"
 	;;
 model)
-	# fork: is it the BlackBerry Q10 Naples was tried on (modelnumber SQN100-3). Only that one line of the object is looked at, and neither it
+	# fork: is it the BlackBerry Q10 this port was tried on (modelnumber SQN100-3). Only that one line of the object is looked at, and neither it
 	# nor anything else of the object is printed: the object also states the PIN and serial numbers.
 	st_v=$(cat /pps/services/deviceproperties 2> /dev/null | awk '{ sub(/^\[[^]]*\]/, ""); if (substr($0, 1, 12) != "modelnumber:") next; n = split($0, w, ":"); print w[n]; exit }')
 	case $st_v in SQN100-3) st_s=q10 ;; "") st_s=unknown ;; *) st_s=other ;; esac

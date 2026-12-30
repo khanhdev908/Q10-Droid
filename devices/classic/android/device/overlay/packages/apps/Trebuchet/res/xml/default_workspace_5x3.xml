@@ -74,8 +74,8 @@
 
     <!-- Screen 0 -->
     <appwidget
-        launcher:packageName="org.naples.clock"
-        launcher:className="org.naples.clock.ClockWidget"
+        launcher:packageName="com.android.deskclock"
+        launcher:className="com.android.alarmclock.DigitalAppWidgetProvider"
         launcher:screen="0"
         launcher:x="0"
         launcher:y="0"

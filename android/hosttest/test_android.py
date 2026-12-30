@@ -4237,23 +4237,10 @@ class SquareScreen(unittest.TestCase):
             with open(os.path.join(DEVICE, *parts), encoding='utf-8') as source:
                 return source.read()
         layout = read('overlay', 'packages', 'apps', 'Trebuchet', 'res', 'xml', 'default_workspace_5x3.xml')
-        self.assertIn('launcher:packageName="org.naples.clock"', layout)
-        self.assertIn('launcher:className="org.naples.clock.ClockWidget"', layout)
-        self.assertIn('android:name=".ClockWidget"', read('naplesclock', 'AndroidManifest.xml'))
-        self.assertRegex(read('device.mk'), r'(?m)^    NaplesClock$')
-        # The lock screen's clock: same colour, no shadow; smaller, so that the date fits with three buttons too. The
-        # two layouts differ in colours only.
-        dark, light = (read('naplesclock', 'res', 'layout', name) for name in ('clock.xml', 'clock_light.xml'))
-        for text in (dark, light):
-            self.assertIn('android:textSize="90dp"', text)
-            self.assertNotIn('android:shadow', text)
-            self.assertNotRegex(text.replace('#ffffffff', ''), '"#')
-        self.assertIn('@android:color/system_accent1_100', dark)
-        def plain(text):
-            return re.sub(r'"(@android:color/\w+|#ffffffff)"', '', re.sub(r'(?s)<!--.*?-->', '', text)).split()
-        self.assertEqual(plain(dark), plain(light))
+        self.assertIn('launcher:packageName="com.android.deskclock"', layout)
+        self.assertIn('launcher:className="com.android.alarmclock.DigitalAppWidgetProvider"', layout)
         product = read('lineage_classic.mk')
-        self.assertLess(product.index('TARGET_UNOFFICIAL_BUILD_ID := Naples'), product.index('inherit-product'))
+        self.assertLess(product.index('TARGET_UNOFFICIAL_BUILD_ID := Q10Droid'), product.index('inherit-product'))
 
     def test_launcher_patch(self):
         with open(os.path.join(ANDROID, 'patches', self.PATCH), encoding='utf-8') as source:

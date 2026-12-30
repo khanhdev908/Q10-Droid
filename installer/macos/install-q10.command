@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
 #
-# "Install Naples.command" at the top of a Naples zip: double-click on a Mac, or run it on Linux (fork). It looks for
+# "Install Q10-Droid.command" at the top of a Q10-Droid zip: double-click on a Mac, or run it on Linux (fork). It looks for
 # python3 and ssh, then runs installer/bb2droid easy on the folder release/ beside it.
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 ko=0

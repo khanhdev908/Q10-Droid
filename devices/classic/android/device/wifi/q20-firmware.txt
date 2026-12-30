@@ -7,7 +7,7 @@
 # of the installer compares the two.
 #   wifi-fw    /lib/firmware/bcm/firmware_bcm4334.bin on the phone          -> bcmdhd_sta.bin and bcmdhd_apsta.bin
 #   wifi-cal   /lib/firmware/bcm/bcm_cfg_bcm4334_<variant>.ini on the phone  -> nvram_net.txt (one line per known
-#              hardware variant; the five of the Classic and the Q10's naples_7)
+#              hardware variant; the five of the Classic and the Q10's _7 file)
 #   bt-patch   /lib/firmware/bluetooth/BCM_BCM4334_R044_Nevada.hcd           -> BCM4334B0.hcd
 #   gpu-pm4p5  /usr/lib/graphics/msm8960/pm4_microcode_a225_v2.fw            -> a225p5_pm4.fw, the Adreno 225 PM4
 #              microcode for chips of patch level 5, which the kernel's GPU driver asks for by that name. The same

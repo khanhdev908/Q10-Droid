@@ -60,9 +60,9 @@ from .transport import Refusal
 SUMS = 'SHA256SUMS'
 RELEASE = 'release'
 LAUNCHER = 'Install bb2droid.command'
-# fork: a Naples zip (tools/release/package.py --naples) has these two in its place
-NAPLES_LAUNCHERS = {'Install Naples.command': 'installer/macos/install-naples.command',
-                    'Install Naples.bat': 'installer/windows/install-naples.bat'}
+# fork: a Q10-Droid zip (tools/release/package.py --q10) has these two in its place
+Q10_LAUNCHERS = {'Install Q10-Droid.command': 'installer/macos/install-q10.command',
+                    'Install Q10-Droid.bat': 'installer/windows/install-q10.bat'}
 README = 'README.txt'
 UPDATE_LIST = 'android-update.txt'
 # Files a release folder holds besides release.json and its assets (tools/release/assemble.py writes them).
@@ -74,7 +74,7 @@ SPARE = 256 << 20           # free space left in the cache folder after unpackin
 DONE = '.unpacked'          # in an unpacked folder: the SHA-256 of the SHA256SUMS it was unpacked from
 
 _PART = re.compile(r'[A-Za-z0-9_][A-Za-z0-9 ._+-]{0,99}\Z')
-_TOP = re.compile(r'(?:bb2droid|Naples)-[0-9][A-Za-z0-9.-]{0,40}\Z')
+_TOP = re.compile(r'(?:bb2droid|Q10-Droid)-[0-9][A-Za-z0-9.-]{0,40}\Z')
 _LINE = re.compile(r'([0-9a-f]{64})  (.+)\Z')
 
 

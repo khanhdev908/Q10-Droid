@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
 # Q10 handoff v4 (branch claude/q10-v2): pushes the loader and the boot bundle, then hands off
 # with the TrustZone watchdog state, so the kernel pets it (no reset/hang after a few minutes).
 # Run from the repository root on the host:  bash devices/q10/scripts/q10-handoff.sh

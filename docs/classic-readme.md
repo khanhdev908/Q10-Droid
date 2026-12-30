@@ -4,7 +4,7 @@
 # The original project's README (BlackBerry Classic)
 
 This is the text of [meowingwhitey/bb2droid](https://github.com/meowingwhitey/bb2droid), kept for reference. **It is about
-the BlackBerry Classic and not about Naples or the Q10**; for those see the [README](../README.md). It is not kept up to
+the BlackBerry Classic and not about the Q10**; for those see the [README](../README.md). It is not kept up to
 date here: the original repository has the current text.
 
 > bb2droid is closer to a proof of concept than a finished product: it tries to run the newest

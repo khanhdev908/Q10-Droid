@@ -20,7 +20,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BLOCK = 4096
-MARK = re.compile(rb'NAPLES-GPU-PLACE (\S{1,100}) ([0-9]{6})\n')
+MARK = re.compile(rb'Q10-GPU-PLACE (\S{1,100}) ([0-9]{6})\n')
 
 
 def digest_of(path):

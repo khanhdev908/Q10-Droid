@@ -21,19 +21,6 @@ kernel/msm8960/series.tree no-header 1
 devices/classic/android/device/lineage.dependencies no-header 1
 # Binary files. List each one, so that a new one is noticed.
 artwork/boot-picture/q20_logo.png no-header 1
-docs/images/naples-banner.png no-header 1
-docs/images/naples-boot.jpg no-header 1
-docs/images/naples-camera.jpg no-header 1
-docs/images/naples-021-recent-apps.gif no-header 1
-docs/images/naples-021-quick-settings.gif no-header 1
-docs/images/naples-021-power-menu.gif no-header 1
-docs/images/naples-021-lock-screen.jpg no-header 1
-docs/images/naples-021-gesture-settings.jpg no-header 1
-docs/images/naples-021-headset-icon.jpg no-header 1
-docs/images/naples-home.jpg no-header 1
-docs/images/naples-quick-settings.jpg no-header 1
-docs/images/naples-start.gif no-header 1
-docs/images/naples-switching.jpg no-header 1
 # Patch files carry the licence of the project they change.
 kernel/msm8960/patches/*.patch no-header 1
 android/patches/*.patch no-header 1
@@ -88,13 +75,9 @@ docs/research/emmc.md missing-path 1
 # The camera app's Korean texts; camera, location and NFC sessions are the names of the interfaces.
 devices/classic/android/device/q10camera/res/values/values.xml hangul 3
 devices/classic/android/device/q10camera/src/org/q10/camera/MainActivity.java hangul 273
-docs/naples-root.ko.md hangul 1472
-docs/naples-install.ko.md hangul 1616
-devices/classic/boot/naples-release-notes.md hangul 61
 README.md hangul 351
-docs/naples-install.md hangul 3
 installer/lib/easy.py hangul 1315
-installer/macos/install-naples.command hangul 92
+installer/macos/install-q10.command hangul 92
 android/patches/packages_apps_Settings-q20-gesture-size-sensitivity.patch hangul 119
 devices/classic/android/device/q10camera/src/org/q10/camera/MainActivity.java word:session 9
 devices/classic/android/device/modem/ril/gps-q20.c word:session 3
@@ -113,7 +96,6 @@ devices/classic/android-11/device/gralloc-ion/framebuffer.cpp no-header 1
 devices/classic/android-11/device/gralloc-ion/gralloc.cpp no-header 1
 devices/classic/android-11/device/gralloc-ion/gralloc_priv.h no-header 1
 devices/classic/android-11/device/gralloc-ion/q20_ion.h no-copyright 1
-devices/classic/android/device/wallpaper/naples.webp no-header 1
 # AOSP's setupdesign and LineageOS's SetupWizard layouts, copied for the square screen
 devices/classic/android/device/overlay/external/setupdesign/main/res/layout-land-v31/sud_glif_blank_template_content.xml no-copyright 1
 devices/classic/android/device/overlay/external/setupdesign/main/res/layout-land-v31/sud_glif_list_template_content.xml no-copyright 1

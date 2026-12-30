@@ -1,7 +1,7 @@
 @echo off
 rem SPDX-License-Identifier: Apache-2.0
 rem Copyright The bb2droid Authors
-rem "Install Naples.bat" at the top of a Naples zip: double-click on Windows 10 or 11 (fork). It looks for Python and
+rem "Install Q10-Droid.bat" at the top of a Q10-Droid zip: double-click on Windows 10 or 11 (fork). It looks for Python and
 rem ssh, then runs installer\bb2droid easy on the folder release\ beside it.
 setlocal
 chcp 65001 >nul

@@ -11,7 +11,7 @@
 #
 
 # The name of this port: it ends up in the version under Settings, behind UNOFFICIAL (vendor/lineage/config/version.mk).
-TARGET_UNOFFICIAL_BUILD_ID := Naples
+TARGET_UNOFFICIAL_BUILD_ID := Q10Droid
 
 # The phone is Wi-Fi only for now. While there is no RIL the telephony packages are left out.
 # Set to true, this switches to common_mini_phone.mk + aosp_base_telephony.mk.

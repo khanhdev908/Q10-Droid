@@ -20,7 +20,7 @@ BLOCK = 4096
 
 
 def marker(name, number):
-    return ('NAPLES-GPU-PLACE %s %06d\n' % (name, number)).encode()
+    return ('Q10-GPU-PLACE %s %06d\n' % (name, number)).encode()
 
 
 def blocks(name, size):

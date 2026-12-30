@@ -1,140 +1,28 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- Copyright The bb2droid Authors -->
 
-# Naples: Android 12L for the BlackBerry Q10 (bb2droid port)
+# Q10-Droid: Android 12L for the BlackBerry Q10 (bb2droid port)
 
-<p align="center"><img src="docs/images/naples-banner.png" width="720" alt="Naples: a bb2droid fork for BlackBerry Q10"></p>
+Q10-Droid runs Android 12L (LineageOS 19.1) on the BlackBerry Q10 (SQN100-3). It is built on
+[bb2droid](https://github.com/meowingwhitey/bb2droid): BB10 starts as usual, a loader stops it and hands the CPU to
+Linux, and Android starts from the microSD card. Nothing is flashed; a restart goes back to BB10.
 
-bb2droid의 Q10 포팅 버전입니다. 안드로이드 12L, 리니지os 기반입니다.
+- Build and boot steps: [devices/q10/README.md](devices/q10/README.md)
+- What was found on the Q10's hardware: [docs/q10-port.md](docs/q10-port.md)
 
-**소스와 설치 파일까지 전부 공개한 첫 사례입니다.** (2026년 12월 29일 기준)
+## Before you start
 
-**[Naples 0.2.1 내려받기](https://github.com/boartat/bb2droid/releases/tag/v0.2.1-naples)** ·
-**[설치 설명서](docs/naples-install.ko.md)** · **[루팅 설명서](docs/naples-root.ko.md)**
-
-작성자는 BlackBerry Limited와 어떠한 제휴, 보증, 협력관계도 없는 개인입니다. 이 저장소의 모든 코드, 문서 및 하드웨어 정보는
-연구 및 교육 목적으로 무료로 배포되며, 어떠한 형태의 보증 없이 있는 그대로 제공됩니다. 
-이 프로젝트의 코드와 문서는 LLM(대규모 언어 모델)의 도움을 받아 작성했습니다. 내용이 길고 어려울 수 있으니, 궁금한 점은 AI에게 문서를 보여 주고 물어보시면 편합니다.
-감사드립니다.
-
----
-
-Naples runs Android 12L (LineageOS 19.1) on the BlackBerry Q10. It is a fork of
-[meowingwhitey/bb2droid](https://github.com/meowingwhitey/bb2droid), which is for the BlackBerry Classic, and not the
-original project. Its code and documentation were written with a large language model (LLM).
-
-**As far as I know, this is the first public release, with source code and install files, of Android running on the original
-hardware of the Q10** (as of 29 December 2026).
-
-**[Download Naples 0.2.1](https://github.com/boartat/bb2droid/releases/tag/v0.2.1-naples)** ·
-**[Installation guide](docs/naples-install.md)** · **[What was found on the Q10](docs/q10-port.md)**
-
-The phone still starts BlackBerry 10. A program under BB10 then stops it and hands the phone to Linux, and Android starts
-from files in BB10's own data partition. The bootloader stays locked, no microSD card is needed, and a restart brings BB10
-back. How it works: [docs/architecture.md](docs/architecture.md) (the original project's text).
-
-## Pictures
-
-<table>
-<tr>
-<td><img src="docs/images/naples-switching.jpg" width="150" alt="BlackBerry Q10: Boot Chooser under BB10"></td>
-<td><img src="docs/images/naples-boot.jpg" width="150" alt="BlackBerry Q10: Start picture"></td>
-<td><img src="docs/images/naples-home.jpg" width="150" alt="BlackBerry Q10: Home screen"></td>
-<td><img src="docs/images/naples-quick-settings.jpg" width="150" alt="BlackBerry Q10: Quick settings"></td>
-<td><img src="docs/images/naples-camera.jpg" width="150" alt="BlackBerry Q10: Camera"></td>
-</tr>
-<tr>
-<td align="center">Boot Chooser under BB10<br>BB10에서 전환</td>
-<td align="center">Start picture<br>시작 화면</td>
-<td align="center">Home screen<br>홈 화면</td>
-<td align="center">Quick settings<br>빠른 설정</td>
-<td align="center">Camera<br>카메라</td>
-</tr>
-</table>
-
-<p align="center"><img src="docs/images/naples-start.gif" width="250" alt="From BB10 to the Android home screen"><br>BB10 → Android<br>About 1 min 47 s in real time, waiting not included</p>
-
-## New in 0.2.1
-
-Recorded on the phone itself. These screen changes were made in this project for the square display of the Q10.
-Q10의 정사각형 화면에 맞춰 이 프로젝트에서 직접 고친 화면들이며, 실제 폰에서 녹화했습니다.
-
-<table>
-<tr>
-<td><img src="docs/images/naples-021-recent-apps.gif" width="230" alt="Naples 0.2.1: recent apps"></td>
-<td><img src="docs/images/naples-021-quick-settings.gif" width="230" alt="Naples 0.2.1: quick settings"></td>
-<td><img src="docs/images/naples-021-power-menu.gif" width="230" alt="Naples 0.2.1: power menu"></td>
-</tr>
-<tr>
-<td align="center">Recent apps keep their size<br>최근 앱 넘기기</td>
-<td align="center">Quick settings fold cleanly<br>빠른 설정 접기</td>
-<td align="center">Power menu that fits<br>화면에 맞춘 전원 메뉴</td>
-</tr>
-<tr>
-<td><img src="docs/images/naples-021-lock-screen.jpg" width="230" alt="Naples 0.2.1: lock screen"></td>
-<td><img src="docs/images/naples-021-gesture-settings.jpg" width="230" alt="Naples 0.2.1: gesture settings"></td>
-<td><img src="docs/images/naples-021-headset-icon.jpg" width="230" alt="Naples 0.2.1: headset icon in the status bar"></td>
-</tr>
-<tr>
-<td align="center">Lock icon beside the clock<br>시계 옆 자물쇠</td>
-<td align="center">Gesture bar size can be set<br>내비게이션 바 크기 조절</td>
-<td align="center">Headset icon in the status bar<br>상단바 이어폰 아이콘</td>
-</tr>
-</table>
-
-The graphics chip also runs faster (400 MHz instead of 192 MHz), and the charger is noticed at once. The whole list is in the
-[release notes](devices/classic/boot/naples-release-notes.md#new-in-021).
-
-## Supported devices
-
-| Device | Firmware | State |
-|---|---|---|
-| BlackBerry Q10, model **SQN100-3** | BB10 10.3.3.3216 | Supported. Tried on one phone |
-| Other Q10 models (SQN100-1, -2, -4, -5) | | Not tried. The installer refuses them and changes nothing |
-| BlackBerry Classic (Q20) | | Not this branch. Use the [original project](https://github.com/meowingwhitey/bb2droid) or [giannoccarol's fork](https://github.com/giannoccarol/bb2droid) |
-| Other BB10 phones (Z10, Z30, Passport, …) | | Not supported |
-
-Do you have another Q10 model and want to help? Open an [issue](https://github.com/boartat/bb2droid/issues) with the model.
-
-## Status
-
-| Part | State | Notes |
-|---|---|---|
-| Display, GPU, two cores | working | The installer fetches the graphics driver |
-| Touch, keyboard, keyboard light, side keys | working | |
-| Speaker, earpiece, microphone | working | |
-| Wi-Fi, Bluetooth | working | The phone copies the firmware files from its own BB10 |
-| Rear and front camera | working | Photo and video. The flash was not checked |
-| Sensors, vibration, LED | working | Automatic brightness was not checked |
-| Battery level, charging | working | Stops when full. A long charge from a nearly empty battery was not watched |
-| Internal storage | working | No microSD card needed |
-| Starting Android with the installer or the Boot Chooser app | working | Up to about 8 minutes of waiting, then the start of Android |
-| Automatic start after switching the phone on | partly | Seen to begin by itself and start preparing the switch; that start was not recorded to its end. The Boot Chooser app is the way around it |
-| Calls, SMS, mobile data | untested | The radio starts. No SIM card was available |
-| NFC | working | Reading, tried with one card. Writing a tag and card payment were not tried |
-| GPS | works | First position after 9 minutes at a window, with an error of 442 m that went down to 136 m within a minute; not tried outdoors. Turn on Location Services in BB10 before starting Android; otherwise the modem may keep GPS locked |
-| Headset jack | working | Stereo sound and the headset's microphone. The button on the cable was not checked |
-| VoLTE | missing | |
-| Deep sleep | missing | Standby uses more battery |
-| SELinux | permissive | It records and does not block |
-
-## Risks
-
-- **Do not rely on this phone for emergency calls.** They were never tested.
-- **You can lose the phone.** The method runs privileged code on hardware it was not made for, and was tried on one phone.
-- **Rooting erases the phone.** Installing Naples afterwards keeps BB10 and its files. Back up first.
+- **The phone must be rooted** (AutoRoot) with SSH as root. Rooting erases the phone. Back up first.
 - **Security is weak.** The phone stays rooted, SELinux does not block, and this is a `userdebug` build. Do not use it for
   banking or work.
 - **Do not leave it charging unattended** while it runs Android.
 
-The full [disclaimer](docs/naples-install.md#disclaimer) is in the guide ([한국어](docs/naples-install.ko.md#면책사항)).
-
 ## Building from source
 
 [docs/building.md](docs/building.md) describes the build. For the Q10 the kernel configuration is
-`kernel/msm8960/q10-naples-release.config`, and the Android build for the internal storage is made with
+`kernel/msm8960/q10-full-release.config`, and the Android build for the internal storage is made with
 `Q20_STORAGE=emmc`. Other documents in `docs/` are the original project's and are about the Classic, unless their name says
-`naples` or `q10`. Its README is kept in [docs/classic-readme.md](docs/classic-readme.md).
+`q10`. Its README is kept in [docs/classic-readme.md](docs/classic-readme.md).
 
 ## Repository layout
 
@@ -170,7 +58,7 @@ no GPU driver, no Wi-Fi or Bluetooth firmware and no Google apps.
 
 ## Unofficial project
 
-Naples is an independent, unofficial project. It is not affiliated with, endorsed by or supported by BlackBerry Limited,
+Q10-Droid is an independent, unofficial project. It is not affiliated with, endorsed by or supported by BlackBerry Limited,
 the LineageOS project, Google LLC, Qualcomm or the original bb2droid project. It comes with no warranty; you use it at your
 own risk.
 
@@ -181,14 +69,14 @@ software involved.
 
 ## Questions and problems
 
-For Naples: [issues of this repository](https://github.com/boartat/bb2droid/issues), in Korean or English. Remove serial
-numbers, the IMEI, the PIN and network names first. Please do not take Naples questions to the original project.
+[Issues of this repository](https://github.com/khanhdev908/Q10-Droid/issues). Remove serial
+numbers, the IMEI, the PIN and network names first. Please do not take Q10 questions to the original project.
 
 ## Credits & Acknowledgements
 
 bb2droid stands on the work of many others. Thank you to:
 
-**For Naples, the Q10 port of this fork**
+**For the Q10 port**
 
 - **[meowingwhitey](https://github.com/meowingwhitey/bb2droid)** – the original bb2droid: the handoff from BB10 to Linux,
   the kernel work and everything below.
@@ -197,6 +85,8 @@ bb2droid stands on the work of many others. Thank you to:
 - **He11kern** – contributions to AutoRoot V4, named in its release notes.
 - **[simoneluconi, GalaxyCameraRevived](https://github.com/simoneluconi/GalaxyCameraRevived)** – a kernel driver for the
   M9MO camera processor, used as a reference.
+- **[boartat](https://github.com/boartat/bb2droid)** – an earlier Q10 port whose kernel patches, drivers and Android
+  changes this branch builds on.
 
 **For bb2droid, as the original project lists them:**
 

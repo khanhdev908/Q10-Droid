@@ -76,9 +76,9 @@ INSTALLER = ('installer/bb2droid', 'installer/lib/*.py', 'installer/phone/*.sh',
 NOTICES = ('LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'LICENSES/Apache-2.0.txt', 'LICENSES/GPL-2.0-only.txt',
            'LICENSES/Linux-syscall-note.txt', 'LICENSES/LICENSE.qcom', 'LICENSES/NOTICE.qcom',
            'bb10/boot-chooser-app/FONT-LICENSE.txt')
-NAPLES_GUIDE = 'https://github.com/boartat/bb2droid/blob/naples-q10/docs/'
+Q10_GUIDE = 'https://github.com/khanhdev908/Q10-Droid/blob/claude/q10-v2/'
 LAUNCHER_SOURCE = 'installer/macos/install-bb2droid.command'
-EXECUTABLE = tuple(packagelib.NAPLES_LAUNCHERS) + ('installer/bb2droid', packagelib.LAUNCHER)
+EXECUTABLE = tuple(packagelib.Q10_LAUNCHERS) + ('installer/bb2droid', packagelib.LAUNCHER)
 STORED = ('.xz', '.bar')
 FIRST = (1980, 1, 1, 0, 0, 0)
 # GitHub takes no release asset of 2 GiB or more.
@@ -251,28 +251,28 @@ def readme(release, flavour, top, reasons, info=None, from_android=False):
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
-def naples_readme(release):
-    """README.txt of a Naples zip: what to double-click, in two languages. Windows line ends and a mark for Notepad."""
+def q10_readme(release):
+    """README.txt of a Q10-Droid zip: what to double-click, in two languages. Windows line ends and a mark for Notepad."""
     lines = (
-        'Naples %s - Android 12L for the BlackBerry Q10' % release.replace('-naples', ''),
+        'Q10-Droid %s - Android 12L for the BlackBerry Q10' % release.replace('-q10', ''),
         '',
         'ENGLISH',
         '1. The phone must be a BlackBerry Q10 (SQN100-3) with BB10 10.3.3.3216, rooted with AutoRoot.',
         '2. Connect it with a USB cable and unlock it.',
-        '3. Windows: double-click "Install Naples.bat". Mac: right-click "Install Naples.command", then Open.',
+        '3. Windows: double-click "Install Q10-Droid.bat". Mac: right-click "Install Q10-Droid.command", then Open.',
         '4. Follow the window. BB10 and its files stay on the phone.',
         'Do not rely on this phone for emergency calls.',
         'No warranty: you install it at your own risk. The disclaimer is in the guide.',
-        'The whole guide: ' + NAPLES_GUIDE + 'naples-install.md',
+        'The whole guide: ' + Q10_GUIDE + 'devices/q10/README.md',
         '',
         '\ud55c\uad6d\uc5b4',
         '1. AutoRoot\ub85c \ub8e8\ud305\ub41c \ube14\ub799\ubca0\ub9ac Q10(SQN100-3, BB10 10.3.3.3216)\uc774 \ud544\uc694\ud569\ub2c8\ub2e4.',
         '2. USB \ucf00\uc774\ube14\ub85c \uc5f0\uacb0\ud558\uace0 \uc7a0\uae08\uc744 \ud489\ub2c8\ub2e4.',
-        '3. Windows: "Install Naples.bat"\uc744 \ub354\ube14\ud074\ub9ad\ud569\ub2c8\ub2e4. Mac: "Install Naples.command"\ub97c \uc624\ub978\ucabd \ud074\ub9ad\ud558\uace0 \uc5f4\uae30\ub97c \ub204\ub985\ub2c8\ub2e4.',
+        '3. Windows: "Install Q10-Droid.bat"\uc744 \ub354\ube14\ud074\ub9ad\ud569\ub2c8\ub2e4. Mac: "Install Q10-Droid.command"\ub97c \uc624\ub978\ucabd \ud074\ub9ad\ud558\uace0 \uc5f4\uae30\ub97c \ub204\ub985\ub2c8\ub2e4.',
         '4. \ucc3d\uc758 \uc548\ub0b4\ub97c \ub530\ub985\ub2c8\ub2e4. BB10\uacfc \uadf8 \uc548\uc758 \ud30c\uc77c\uc740 \ud3f0\uc5d0 \uadf8\ub300\ub85c \ub0a8\uc2b5\ub2c8\ub2e4.',
         '\uae34\uae09 \uc804\ud654\uc6a9\uc73c\ub85c \uc774 \ud3f0\uc5d0 \uc758\uc9c0\ud558\uba74 \uc548 \ub429\ub2c8\ub2e4.',
         '\ubcf4\uc99d\uc774 \uc5c6\uc73c\uba70, \uc124\uce58\ub294 \uc790\uc2e0\uc758 \ucc45\uc784\uc73c\ub85c \ud569\ub2c8\ub2e4. \uba74\ucc45\uc0ac\ud56d\uc740 \uc124\uba85\uc11c\uc5d0 \uc788\uc2b5\ub2c8\ub2e4.',
-        '\uc804\uccb4 \uc124\uba85\uc11c: ' + NAPLES_GUIDE + 'naples-install.ko.md',
+        '\uc804\uccb4 \uc124\uba85\uc11c: ' + Q10_GUIDE + 'devices/q10/README.md',
         '',
         'Unofficial; not made or approved by LineageOS or BlackBerry. Licences: LICENSE, NOTICE, THIRD-PARTY-NOTICES.md.',
         'Source of everything in this zip, the kernel (GPL-2.0-only) included: https://github.com/boartat/bb2droid',
@@ -287,7 +287,7 @@ def zip_time(info):
     return FIRST
 
 
-def check_folder(folder, allow_dev, naples=False):
+def check_folder(folder, allow_dev, q10=False):
     """The release folder: (description, flavours, info, reasons, {name: sha256})."""
     if not os.path.isdir(folder):
         raise Refused('%s is not a folder' % folder)
@@ -324,13 +324,13 @@ def check_folder(folder, allow_dev, naples=False):
         raise Refused('the kernel has GPU microcode built in, but LICENSE.qcom and NOTICE.qcom are not both in the '
                       'folder')
     reasons = not_for_publication(flavours, info)
-    if naples:
-        # A Naples release is built with the dev flavour because only that one has the modem, the sound of calls and the
+    if q10:
+        # A Q10-Droid release is built with the dev flavour because only that one has the modem, the sound of calls and the
         # Q10's drivers. What makes a dev release unfit is judged by itself (PUBLISHABLE), not by the flavour's name.
         reasons = [reason for reason in reasons if reason != 'the dev flavour']
-        if '-naples' not in description['release'] or info.get('emmc_usb_root_shell') != '0' or \
+        if '-q10' not in description['release'] or info.get('emmc_usb_root_shell') != '0' or \
                 info.get('emmc_ramdisk_debug') != '0':
-            raise Refused('--naples is for a release named <version>-naples whose bundle for the internal storage has '
+            raise Refused('--q10 is for a release named <version>-q10 whose bundle for the internal storage has '
                           'no root shell on the USB port and no debug ramdisk')
     if reasons and not allow_dev:
         raise Refused('this release is not for publication (%s). A zip of it is made only with --allow-dev, for your '
@@ -378,7 +378,7 @@ def update_list(folder, flavour, files, root):
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
-def contents(folder, hashes, root, naples=False):
+def contents(folder, hashes, root, q10=False):
     """{path in the zip, below the top folder: (source path, sha256)}, without README.txt and SHA256SUMS."""
     files = dict(('%s/%s' % (packagelib.RELEASE, name), (os.path.join(folder, name), sha256))
                  for name, sha256 in hashes.items())
@@ -389,7 +389,7 @@ def contents(folder, hashes, root, naples=False):
         for path in found:
             relative = os.path.relpath(path, root).replace(os.sep, '/')
             files[relative] = (path, sha256_of(path))
-    launchers = packagelib.NAPLES_LAUNCHERS if naples else {packagelib.LAUNCHER: LAUNCHER_SOURCE}
+    launchers = packagelib.Q10_LAUNCHERS if q10 else {packagelib.LAUNCHER: LAUNCHER_SOURCE}
     for name, place in launchers.items():
         source = os.path.join(root, place)
         files[name] = (source, sha256_of(source))
@@ -442,21 +442,21 @@ def make(options, root=ROOT):
     for path in (out, out + '.sha256', out + '.part'):
         if os.path.lexists(path):
             raise Refused('%s exists already; a release zip is made once, not updated' % path)
-    description, flavours, info, reasons, hashes = check_folder(folder, options.allow_dev, options.naples)
+    description, flavours, info, reasons, hashes = check_folder(folder, options.allow_dev, options.q10)
     release = description['release']
     flavour = info['flavour']
     top = 'bb2droid-%s-%s' % (release, flavour) if len(flavours) == 1 else 'bb2droid-%s' % release
-    if options.naples:
-        top = 'Naples-' + release.replace('-naples', '')
+    if options.q10:
+        top = 'Q10-Droid-' + release.replace('-q10', '')
     if signed_with_test_keys(flavours, info):
         # The folder the zip unpacks to and the zip itself say it, as the release folder does.
         top += '-' + TEST_KEYS_NAME
         if TEST_KEYS_NAME not in os.path.basename(out):
             raise Refused('this release is signed with the public AOSP test keys: the name of the zip must contain %s '
                           '(e.g. %s.zip), got %s' % (TEST_KEYS_NAME, top, os.path.basename(out)))
-    files = contents(folder, hashes, root, options.naples)
+    files = contents(folder, hashes, root, options.q10)
     listing = update_list(folder, flavour, files, root) if len(flavours) == 1 else None
-    extra = {packagelib.README: naples_readme(release) if options.naples else
+    extra = {packagelib.README: q10_readme(release) if options.q10 else
              readme(release, flavour, top, reasons, info, from_android=listing is not None)}
     if listing is not None:
         extra[packagelib.UPDATE_LIST] = listing
@@ -510,7 +510,7 @@ def main(arguments=None):
                                      epilog='What goes in and what is refused is described at the top of this file.')
     parser.add_argument('--release', required=True, help='release folder made by tools/release/assemble.py')
     parser.add_argument('--zip', required=True, help='the zip to make; must not exist')
-    parser.add_argument('--naples', action='store_true',
+    parser.add_argument('--q10', action='store_true',
                         help='fork: the zip for people who use a Q10: two double-click starters and a short README')
     parser.add_argument('--allow-dev', action='store_true',
                         help='also pack a release that is not for publication (for your own phone only)')

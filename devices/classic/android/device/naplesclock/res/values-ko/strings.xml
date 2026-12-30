@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- Copyright The bb2droid Authors -->
-<resources>
-    <string name="name">Naples 시계</string>
-    <string name="date">M월 d일 (EEE)</string>
-    <string name="alarm">알람 %s</string>
-</resources>

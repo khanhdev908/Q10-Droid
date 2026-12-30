@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The bb2droid Authors
-"""`bb2droid easy`: the whole installation of a Naples release for somebody who has never used a terminal (fork).
+"""`bb2droid easy`: the whole installation of a Q10-Droid release for somebody who has never used a terminal (fork).
 
-What the launchers at the top of a Naples zip run. It is `go --storage emmc` (go.py) with every check and every step of
+What the launchers at the top of a Q10-Droid zip run. It is `go --storage emmc` (go.py) with every check and every step of
 it, and in front of that:
-  - plain words, in Korean on a Korean computer and in English elsewhere (NAPLES_LANG=ko|en chooses). What `go` says in
+  - plain words, in Korean on a Korean computer and in English elsewhere (Q10_LANG=ko|en chooses). What `go` says in
     detail goes into a text file beside the logs instead of the window;
   - the key: looked for beside the launcher and in the usual folders under the name AutoRoot gives it, else asked for
     once. ssh refuses a key file that others may read, which every downloaded file is, so the file is copied into the
     configuration folder with mode 600 and that copy is used. Its contents are shown and sent nowhere;
   - the GPU driver, which no release carries: fetched as gpudriver.py does it, and put into copies of the vendor images
     in the cache. The files of the zip stay as they are;
-  - the model: a Naples kernel starts on a BlackBerry Q10 only, so another phone is refused before anything is written;
+  - the model: a Q10-Droid kernel starts on a BlackBerry Q10 only, so another phone is refused before anything is written;
   - after a passed rehearsal the chooser's dialog at the start of BB10 is turned on, with Android after its countdown.
 
 Exit status as for go: 0 done, 3 stopped or refused, 4 a step failed.
@@ -35,7 +35,7 @@ STAGE_ORDER = ('release', 'key', 'phone', 'plan', 'install', 'rehearsal', 'hando
 
 TEXT = {
     'en': {
-        'title': 'Naples - Android for the BlackBerry Q10',
+        'title': 'Q10-Droid - Android for the BlackBerry Q10',
         'intro': ('Before you begin:',
                   '  [ ] BlackBerry Q10 (SQN100-3) with BB10 10.3.3.3216, rooted with AutoRoot',
                   '  [ ] battery at 30% or more, about 9 GB free on the phone',
@@ -65,11 +65,11 @@ TEXT = {
         'locked': ('The phone is locked. Please unlock it and keep its screen on.',),
         'found': 'The phone answers.',
         'waiting': '  Waiting. This goes on by itself.',
-        'model': 'This is not a BlackBerry Q10 SQN100-3, the only model Naples supports. Nothing was changed.',
+        'model': 'This is not a BlackBerry Q10 SQN100-3, the only model Q10-Droid supports. Nothing was changed.',
         'model-unknown': 'The model of this phone could not be read, so nothing was changed.',
         'new': ('Android will be installed on the phone\'s internal storage.', '  - BB10 and its files are kept.',
                 '  - Do not unplug the cable, and leave the phone unlocked.'),
-        'update': ('Naples is on this phone already. It will be updated.',
+        'update': ('Q10-Droid is on this phone already. It will be updated.',
                    '  - Your apps and files in Android are kept, and so is BB10.'),
         'same': ('This version is installed already. Android will be started.',),
         'erase': 'ATTENTION: the apps and files in Android are erased.',
@@ -105,7 +105,7 @@ TEXT = {
         },
     },
     'ko': {
-        'title': 'Naples - 블랙베리 Q10용 안드로이드',
+        'title': 'Q10-Droid - 블랙베리 Q10용 안드로이드',
         'intro': ('시작하기 전에 확인합니다.',
                   '  [ ] 블랙베리 Q10(SQN100-3), BB10 10.3.3.3216, AutoRoot로 루팅된 상태',
                   '  [ ] 배터리 30% 이상, 폰의 남은 공간 약 9GB',
@@ -135,11 +135,11 @@ TEXT = {
         'locked': ('폰이 잠겨 있습니다. 잠금을 풀고 화면을 켜 둡니다.',),
         'found': '폰이 응답합니다.',
         'waiting': '  기다리는 중입니다. 연결되면 저절로 진행합니다.',
-        'model': '블랙베리 Q10 SQN100-3이 아닙니다. Naples는 이 모델만 지원하므로 아무것도 바꾸지 않았습니다.',
+        'model': '블랙베리 Q10 SQN100-3이 아닙니다. Q10-Droid는 이 모델만 지원하므로 아무것도 바꾸지 않았습니다.',
         'model-unknown': '폰의 기종을 읽지 못했으므로 아무것도 바꾸지 않았습니다.',
         'new': ('폰의 내장 저장소에 안드로이드를 설치합니다.', '  - BB10과 그 안의 파일은 그대로 남습니다.',
                 '  - 케이블을 뽑지 말고, 폰의 잠금을 푼 채로 둡니다.'),
-        'update': ('이 폰에는 Naples가 이미 있습니다. 새 버전으로 업데이트합니다.',
+        'update': ('이 폰에는 Q10-Droid가 이미 있습니다. 새 버전으로 업데이트합니다.',
                    '  - 안드로이드의 앱과 파일, BB10은 그대로 남습니다.'),
         'same': ('이 버전이 이미 설치되어 있습니다. 안드로이드를 시작합니다.',),
         'erase': '주의: 안드로이드의 앱과 파일이 지워집니다.',
@@ -178,7 +178,7 @@ TEXT = {
 
 
 def language():
-    chosen = os.environ.get('NAPLES_LANG', '')
+    chosen = os.environ.get('Q10_LANG', '')
     if chosen in TEXT:
         return chosen
     names = [os.environ.get(name, '') for name in ('LC_ALL', 'LC_MESSAGES', 'LANG')]
@@ -371,7 +371,7 @@ class Easy(go.Go):
         if self.dry.emmc_erases:
             self.tell('erase')
         wanted = self.phrases()
-        if wanted:                      # nothing a published Naples release asks for; shown as go shows it
+        if wanted:                      # nothing a published Q10-Droid release asks for; shown as go shows it
             for lines, phrase in wanted:
                 self.ui.tell(*lines, phrase)
                 if self.ui.ask() != phrase:
