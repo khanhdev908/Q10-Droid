@@ -15,10 +15,10 @@
 #                                   separate access-point image). For tethering, which is out of scope
 # vendor/etc/wifi/nvram_net.txt     Wi-Fi calibration (NVRAM) text. Its macaddr= line is a placeholder shared by all
 #                                   phones, not a per-phone value. On the phone "q20-boot.sh wifi-mac" uses a copy with
-#                                   only that line changed
+#                                   only that line changed. The Q10 one (the _7 file /var/wlan links to on a Q10)
 # vendor/firmware/BCM4334B0.hcd     Bluetooth firmware patch of the same chip. "q20-boot.sh firmware-import" places it
 #                                   where libbt opens it, by the name in bluetooth/bt_vendor.conf
 vendor/etc/wifi/bcmdhd_sta.bin|88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a
 vendor/etc/wifi/bcmdhd_apsta.bin|88b544951be2bbea9c50177ef8cb86480235301d1015e1e63ac14ddd4360b48a
-vendor/etc/wifi/nvram_net.txt|87f76029ea4899fdf42819d473dad524ba968a509c17cff8f040a30c1c942225
+vendor/etc/wifi/nvram_net.txt|ae9f1ef101ccf2afb46d65bd70e96d3c168fbf20c7698d4c373e7b506dea2305
 vendor/firmware/BCM4334B0.hcd|99856a92be72df50df6bf67a675073ed1a7eb950de1f2b5ef33fd6635db5d460

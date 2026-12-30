@@ -1443,8 +1443,10 @@ class FirmwareImport(unittest.TestCase):
             self.assertRegex(size, r'\A[1-9][0-9]{0,6}\Z')
             listed = 'etc/firmware/a225p5_pm4.fw' if slot == 'gpu-pm4p5' else 'vendor/' + IMAGE_COPY[slot]
             known.setdefault(slot, []).append(digest)
-            if len(known[slot]) == 1:
+            if slot != 'wifi-cal' and len(known[slot]) == 1:
                 self.assertEqual(image[listed], digest, slot)
+        # The image of this port carries the Q10's calibration, the last of the known ones.
+        self.assertEqual(image['vendor/' + IMAGE_COPY['wifi-cal']], known['wifi-cal'][-1])
         # The Q10 has a Wi-Fi calibration of its own, after the Classic's; every other slot has one known file.
         self.assertEqual({slot: len(digests) for slot, digests in known.items()},
                          {slot: 6 if slot == 'wifi-cal' else 1 for slot in SLOTS})
