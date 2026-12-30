@@ -55,7 +55,7 @@ stage() {  # stage <step> [args]: run, fail the script unless rc=0
   local out
   out=$($SSH "sh -s $*" < $STAGE 2>&1) || true
   echo "$out"
-  echo "$out" | grep -q "rc=0" || { echo "!!! bước '$1' không qua: gửi output trên cho Claude"; return 1; }
+  echo "$out" | grep -q "step end name=.* rc=0 " || { echo "!!! bước '$1' không qua: gửi output trên cho Claude"; return 1; }
 }
 
 for attempt in 1 2 3; do
