@@ -1,0 +1,1480 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 17:09:35 +0000
+Subject: [PATCH] ARM: msm: q10: focus, and the cameras as V4L2 devices
+
+The camera processor's preview becomes a stream: the receiver gets its two
+buffers from a caller and hands over each finished one from the VFE's
+interrupt, and board-q10-camera-video.c offers that as two V4L2 capture
+devices, q10-rear and q10-front, 1024x768 UYVY, MMAP buffers, one camera at
+a time.  The pictures' memory, six blocks of 2 MiB, is taken at boot, so
+that a start does not depend on how scattered the memory is later.
+
+The rear camera's lens is started after the preview, focuses on its own and
+is parked at the end; "grab rear" waits longer for it.  A lens that does not
+answer costs the focus, not the picture.
+
+Suspend and restart end a running stream; its buffers fail until STREAMOFF.
+
+Only with q20_cam=q10.  The processor's flash is never written.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ arch/arm/configs/q20_android_test_defconfig |  29 +
+ arch/arm/mach-msm/Kconfig                   |  10 +
+ arch/arm/mach-msm/Makefile                  |   1 +
+ arch/arm/mach-msm/board-q10-camera-rx.c     | 225 ++++++--
+ arch/arm/mach-msm/board-q10-camera-rx.h     |  48 +-
+ arch/arm/mach-msm/board-q10-camera-video.c  | 566 ++++++++++++++++++++
+ arch/arm/mach-msm/board-q20-camera.c        | 269 ++++++++--
+ 7 files changed, 1040 insertions(+), 108 deletions(-)
+ create mode 100644 arch/arm/mach-msm/board-q10-camera-video.c
+
+diff --git a/arch/arm/configs/q20_android_test_defconfig b/arch/arm/configs/q20_android_test_defconfig
+index dc938ccc..10fac016 100644
+--- a/arch/arm/configs/q20_android_test_defconfig
++++ b/arch/arm/configs/q20_android_test_defconfig
+@@ -450,5 +450,34 @@ CONFIG_SND_SOC_Q20_CLASSIC=y
+ CONFIG_Q20_IDLE=y
+ CONFIG_Q20_TORCH=y
+ CONFIG_Q20_CAMERA_PROBE=y
++CONFIG_MEDIA_SUPPORT=y
++CONFIG_VIDEO_DEV=y
++# CONFIG_RC_CORE is not set
++CONFIG_MEDIA_TUNER_CUSTOMISE=y
++# CONFIG_MEDIA_TUNER_SIMPLE is not set
++# CONFIG_MEDIA_TUNER_TDA8290 is not set
++# CONFIG_MEDIA_TUNER_TDA827X is not set
++# CONFIG_MEDIA_TUNER_TDA18271 is not set
++# CONFIG_MEDIA_TUNER_TDA9887 is not set
++# CONFIG_MEDIA_TUNER_TEA5761 is not set
++# CONFIG_MEDIA_TUNER_TEA5767 is not set
++# CONFIG_MEDIA_TUNER_MT20XX is not set
++# CONFIG_MEDIA_TUNER_MT2060 is not set
++# CONFIG_MEDIA_TUNER_MT2063 is not set
++# CONFIG_MEDIA_TUNER_MT2266 is not set
++# CONFIG_MEDIA_TUNER_MT2131 is not set
++# CONFIG_MEDIA_TUNER_QT1010 is not set
++# CONFIG_MEDIA_TUNER_XC2028 is not set
++# CONFIG_MEDIA_TUNER_XC5000 is not set
++# CONFIG_MEDIA_TUNER_XC4000 is not set
++# CONFIG_MEDIA_TUNER_MXL5005S is not set
++# CONFIG_MEDIA_TUNER_MXL5007T is not set
++# CONFIG_MEDIA_TUNER_MC44S803 is not set
++# CONFIG_MEDIA_TUNER_MAX2165 is not set
++# CONFIG_MEDIA_TUNER_TDA18218 is not set
++# CONFIG_MEDIA_TUNER_TDA18212 is not set
++# CONFIG_VIDEO_CAPTURE_DRIVERS is not set
++# CONFIG_RADIO_ADAPTERS is not set
++CONFIG_Q10_CAMERA_VIDEO=y
+ CONFIG_Q20_CPUFREQ_MUX=y
+ CONFIG_Q20_SCREENOFF=y
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 370fffb7..58af4cbd 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1555,6 +1555,16 @@ config Q20_CAMERA_PROBE
+ 	  ("echo grab rear", then /proc/q20_cam_frame), see
+ 	  arch/arm/mach-msm/board-q10-camera-rx.c.
+ 
++config Q10_CAMERA_VIDEO
++	bool "BlackBerry Q10: the cameras as V4L2 devices (test aid)"
++	depends on Q20_CAMERA_PROBE && VIDEO_V4L2=y
++	select VIDEOBUF2_CORE
++	select VIDEOBUF2_MEMOPS
++	help
++	  Builds board-q10-camera-video.c: with q20_cam=q10 on the command
++	  line, two capture devices, q10-rear and q10-front, 1024x768 UYVY.
++	  Nothing is powered before a stream starts.
++
+ config Q20_CPUFREQ_MUX
+ 	bool "Q20: Krait clock switch between HFPLL and PLL8 (test aid)"
+ 	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
+diff --git a/arch/arm/mach-msm/Makefile b/arch/arm/mach-msm/Makefile
+index f4f17330..152a77be 100644
+--- a/arch/arm/mach-msm/Makefile
++++ b/arch/arm/mach-msm/Makefile
+@@ -361,6 +361,7 @@ obj-$(CONFIG_Q20_IDLE) += board-q20-idle.o
+ obj-$(CONFIG_Q20_GSBI8_I2C) += board-q20-gsbi8.o
+ obj-$(CONFIG_Q20_TORCH) += board-q20-torch.o
+ obj-$(CONFIG_Q20_CAMERA_PROBE) += board-q20-camera.o board-q10-camera-rx.o
++obj-$(CONFIG_Q10_CAMERA_VIDEO) += board-q10-camera-video.o
+ obj-$(CONFIG_Q20_CPUFREQ_MUX) += board-q20-cpufreq.o
+ obj-$(CONFIG_Q20_SCREENOFF) += board-q20-screenoff.o
+ 
+diff --git a/arch/arm/mach-msm/board-q10-camera-rx.c b/arch/arm/mach-msm/board-q10-camera-rx.c
+index 782117c4..5e3a4aa6 100644
+--- a/arch/arm/mach-msm/board-q10-camera-rx.c
++++ b/arch/arm/mach-msm/board-q10-camera-rx.c
+@@ -1,8 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /* Copyright The bb2droid Authors */
+ /*
+- * BlackBerry Q10: a still picture from the camera processor's video link into
+- * memory (q20_cam=q10, test aid; board-q20-camera.c drives the processor).
++ * BlackBerry Q10: pictures from the camera processor's video link into memory
++ * (q20_cam=q10, test aid; board-q20-camera.c drives the processor).
+  *
+  *   M9MO -> CSIPHY0 -> CSID0 -> ISPIF PIX0 -> VFE CAMIF, raw -> write master 0
+  *
+@@ -10,8 +10,9 @@
+  * told that every byte is a pixel, so the VFE stores the lines as they come.
+  * The register values are those the phone's own system uses for this link.
+  *
+- * No interrupt is requested: the VFE's status bits are polled, and the GIC
+- * lines of the VFE and the ISPIF stay disabled.
++ * One picture (q10_rx_wait()): the VFE's status bits are polled.  A stream
++ * (q10_rx_on() with a callback): the VFE's interrupt.  The vendor driver has
++ * its line edge triggered, so the handler goes on until no bit is left.
+  *
+  * Clocks.  Everything here is found off after the handoff and is refused
+  * otherwise.  Every clock controller register that is changed is listed in
+@@ -20,8 +21,9 @@
+  * A block is only touched while its clocks run: an access to a stopped one
+  * would hang the bus.
+  *
+- * Memory: two blocks of pages, taken at the first picture and never given
+- * back, so that nothing the VFE may still write can hit other data.
++ * Memory: Q10_RX_BLOCKS blocks of 2 MiB, taken at boot, while such blocks are
++ * there, and never given back, so that nothing the VFE may still write can hit
++ * other data.
+  */
+ #include <linux/kernel.h>
+ #include <linux/delay.h>
+@@ -29,11 +31,15 @@
+ #include <linux/err.h>
+ #include <linux/gfp.h>
+ #include <linux/hrtimer.h>
++#include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/init.h>
+ #include <linux/ktime.h>
+ #include <linux/mm.h>
+ #include <linux/sizes.h>
++#include <linux/spinlock.h>
+ #include <linux/string.h>
++#include <mach/irqs.h>
+ #include <mach/msm_iomap.h>
+ 
+ #include "board-q10-camera-rx.h"
+@@ -198,8 +204,9 @@ static void __iomem *q10_rx_io[RX_NBLOCKS];
+ #define PHY_INIT_TIME		0x1E0
+ #define PHY_SETTLE		20	/* timer clocks */
+ 
+-#define Q10_RX_ORDER		9	/* 2 MiB each */
++#define Q10_RX_ORDER		9	/* 2 MiB */
+ #define Q10_RX_NBUFS		2
++#define Q10_RX_ERRORS_MAX	200	/* in a row: their interrupts off */
+ 
+ static struct {
+ 	bool clocks;		/* the kept registers are saved and changed */
+@@ -210,11 +217,18 @@ static struct {
+ 	int frames, good;	/* good: the buffer of the last whole frame, or -1 */
+ 	u32 errors, seen0, seen1;
+ 	size_t len;
+-	struct page *page[Q10_RX_NBUFS];
+-	dma_addr_t dma[Q10_RX_NBUFS];
+-	bool mapped;
++	void *buf[Q10_RX_NBUFS];	/* one picture: the two blocks taken for it */
++	dma_addr_t slot[2];	/* what write master 0's two address registers hold */
++	bool dirty;		/* an error since the last frame's end */
++	int errors_run;
++	bool irq;
++	q10_rx_done_t done;	/* a stream; else one picture */
+ 	q10_rx_note_t note;
+ } q10_rx;
++static DEFINE_SPINLOCK(q10_rx_lock);	/* the handler against the stop */
++
++static struct page *q10_rx_block[Q10_RX_BLOCKS];
++static bool q10_rx_taken[Q10_RX_BLOCKS];
+ 
+ static __printf(1, 2) void rx_note(const char *fmt, ...)
+ {
+@@ -481,7 +495,7 @@ static void q10_rx_vfe_setup(u32 bytes, u32 lines)
+ 		{ 0x034, 0 },				/* no composite interrupt */
+ 		{ 0x6FC, 0x00000003 }, { 0x734, 0x30000000 }, { 0x7A4, 0x60000000 },	/* PIX in, RDIs off */
+ 		{ 0x600, 0x80000000 },
+-		{ VFE_WM0_CFG, 0 }, { VFE_WM0_PING, q10_rx.dma[0] }, { VFE_WM0_PONG, q10_rx.dma[1] },
++		{ VFE_WM0_CFG, 0 }, { VFE_WM0_PING, q10_rx.slot[0] }, { VFE_WM0_PONG, q10_rx.slot[1] },
+ 		{ VFE_WM0_UB, 0x217 }, { VFE_WM0_SIZE, (bytes / 16 - 1) << 16 | (lines - 1) },
+ 		{ VFE_WM0_BUF, (bytes / 8) << 16 | (lines - 1) << 4 | 1 },
+ 		{ 0x18C, 1 }, { 0x188, 1 },
+@@ -578,29 +592,121 @@ static void q10_rx_ispif_cmd(u32 cmd)
+ 
+ /* ---- memory ---- */
+ 
++int __init q10_rx_init(void)
++{
++	int i;
++
++	for (i = 0; i < Q10_RX_BLOCKS; i++) {
++		q10_rx_block[i] = alloc_pages(GFP_KERNEL | __GFP_NOWARN | __GFP_ZERO, Q10_RX_ORDER);
++		if (!q10_rx_block[i])
++			break;
++	}
++	return i;
++}
++
++void *q10_rx_take(void)
++{
++	void *p = NULL;
++	int i;
++
++	spin_lock_irq(&q10_rx_lock);
++	for (i = 0; i < Q10_RX_BLOCKS && !p; i++) {
++		if (q10_rx_block[i] && !q10_rx_taken[i]) {
++			q10_rx_taken[i] = true;
++			p = page_address(q10_rx_block[i]);
++		}
++	}
++	spin_unlock_irq(&q10_rx_lock);
++	return p;
++}
++
++void q10_rx_give(void *p)
++{
++	int i;
++
++	spin_lock_irq(&q10_rx_lock);
++	for (i = 0; i < Q10_RX_BLOCKS; i++)
++		if (p && q10_rx_block[i] && page_address(q10_rx_block[i]) == p)
++			q10_rx_taken[i] = false;
++	spin_unlock_irq(&q10_rx_lock);
++}
++
++/* One picture: two blocks, given back at once by q10_rx_off(); the picture stays in its block. */
+ static int q10_rx_memory(void)
+ {
+ 	int i;
+ 
+ 	for (i = 0; i < Q10_RX_NBUFS; i++) {
+-		if (!q10_rx.page[i])
+-			q10_rx.page[i] = alloc_pages(GFP_KERNEL | __GFP_NOWARN, Q10_RX_ORDER);
+-		if (!q10_rx.page[i]) {
+-			rx_note("rx: no 2 MiB block of memory");
++		q10_rx.buf[i] = q10_rx_take();
++		if (!q10_rx.buf[i]) {
++			rx_note("rx: no memory left (in use by a stream?)");
+ 			return -ENOMEM;
+ 		}
++		memset(q10_rx.buf[i], 0, Q10_RX_BLOCK_SIZE);
++		q10_rx.slot[i] = virt_to_phys(q10_rx.buf[i]);
++		dma_sync_single_for_device(NULL, q10_rx.slot[i], Q10_RX_BLOCK_SIZE, DMA_BIDIRECTIONAL);
+ 	}
+-	for (i = 0; i < Q10_RX_NBUFS; i++) {
+-		memset(page_address(q10_rx.page[i]), 0, PAGE_SIZE << Q10_RX_ORDER);
+-		q10_rx.dma[i] = dma_map_page(NULL, q10_rx.page[i], 0, PAGE_SIZE << Q10_RX_ORDER, DMA_BIDIRECTIONAL);
+-	}
+-	q10_rx.mapped = true;
+ 	return 0;
+ }
+ 
+-/* ---- the three calls ---- */
++/* ---- frames ---- */
+ 
+-int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note)
++/* Reads and clears the VFE's status.  1: a whole frame is in memory, -1: a damaged one, 0: none. */
++static int q10_rx_look(bool *more)
++{
++	u32 s0 = rd(RX_VFE, VFE_IRQ_STATUS0), s1 = rd(RX_VFE, VFE_IRQ_STATUS1);
++	int whole;
++
++	*more = s0 || s1;
++	if (!*more)
++		return 0;
++	q10_rx_vfe_ack(s0, s1);
++	q10_rx.seen0 |= s0;
++	q10_rx.seen1 |= s1;
++	if (s1 & S1_ERRORS) {
++		q10_rx.errors++;
++		q10_rx.dirty = true;
++		if (++q10_rx.errors_run == Q10_RX_ERRORS_MAX)
++			wr(RX_VFE, VFE_IRQ_MASK1, 0);
++	}
++	if (!(s0 & S0_WM0_DONE))
++		return 0;
++	whole = q10_rx.dirty ? -1 : 1;
++	if (!q10_rx.dirty)
++		q10_rx.errors_run = 0;
++	q10_rx.dirty = false;
++	q10_rx.frames++;
++	return whole;
++}
++
++/* The address register whose buffer was written last; the VFE writes to the other one now. */
++static int q10_rx_slot(void)
++{
++	return (rd(RX_VFE, VFE_PINGPONG) & BIT(0)) ? 0 : 1;
++}
++
++static irqreturn_t q10_rx_irq(int irq, void *p)
++{
++	bool more = true;
++	int n, whole, slot;
++
++	spin_lock(&q10_rx_lock);
++	for (n = 0; q10_rx.irq && more && n < 32; n++) {
++		whole = q10_rx_look(&more);
++		if (!whole)
++			continue;
++		slot = q10_rx_slot();
++		q10_rx.slot[slot] = q10_rx.done(q10_rx.slot[slot], whole > 0);
++		wr(RX_VFE, slot ? VFE_WM0_PONG : VFE_WM0_PING, q10_rx.slot[slot]);
++		mb();
++	}
++	spin_unlock(&q10_rx_lock);
++	return IRQ_HANDLED;
++}
++
++/* ---- start and stop ---- */
++
++int q10_rx_on(u32 line_bytes, u32 lines, const dma_addr_t *slot, q10_rx_done_t done, q10_rx_note_t note)
+ {
+ 	u32 v;
+ 	int i, rc;
+@@ -609,8 +715,11 @@ int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note)
+ 	q10_rx.frames = 0;
+ 	q10_rx.good = -1;
+ 	q10_rx.errors = q10_rx.seen0 = q10_rx.seen1 = 0;
++	q10_rx.errors_run = 0;
++	q10_rx.dirty = false;
++	q10_rx.done = done;
+ 	q10_rx.len = line_bytes * lines;
+-	if (!lines || !line_bytes || (line_bytes & 15) || q10_rx.len > (PAGE_SIZE << Q10_RX_ORDER))
++	if (!lines || !line_bytes || (line_bytes & 15) || q10_rx.len > Q10_RX_BLOCK_SIZE)
+ 		return -EINVAL;
+ 	for (i = 0; i < RX_NBLOCKS; i++) {
+ 		if (!q10_rx_io[i])
+@@ -618,7 +727,13 @@ int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note)
+ 		if (!q10_rx_io[i])
+ 			return -ENOMEM;
+ 	}
+-	rc = q10_rx_memory();
++	if (done) {
++		q10_rx.slot[0] = slot[0];
++		q10_rx.slot[1] = slot[1];
++		rc = 0;
++	} else {
++		rc = q10_rx_memory();
++	}
+ 	if (!rc)
+ 		rc = q10_rx_clocks_on();
+ 	if (rc)
+@@ -641,6 +756,15 @@ int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note)
+ 	q10_rx_ispif_cmd(ISPIF_PIX0_START);
+ 	q10_rx_vfe_setup(line_bytes, lines);
+ 	q10_rx.running = true;
++	if (done) {
++		q10_rx.irq = true;
++		rc = request_irq(VFE_IRQ, q10_rx_irq, IRQF_TRIGGER_RISING, "q10-cam-vfe", &q10_rx);
++		if (rc) {
++			q10_rx.irq = false;
++			rx_note("rx: no VFE interrupt (%d)", rc);
++			return rc;
++		}
++	}
+ 	wr(RX_VFE, VFE_BUS_CMD, 1);		/* write master 0 takes its set-up */
+ 	wr(RX_VFE, VFE_WM0_CFG, 1);
+ 	mb();
+@@ -653,28 +777,12 @@ int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note)
+ int q10_rx_wait(int frames, int ms)
+ {
+ 	ktime_t end = ktime_add_us(ktime_get(), ms * 1000);
+-	bool dirty = false;
+-	u32 s0, s1;
++	bool more;
+ 
+ 	while (ktime_to_ns(ktime_get()) < ktime_to_ns(end)) {
+-		s0 = rd(RX_VFE, VFE_IRQ_STATUS0);
+-		s1 = rd(RX_VFE, VFE_IRQ_STATUS1);
+-		if (s0 || s1)
+-			q10_rx_vfe_ack(s0, s1);
+-		q10_rx.seen0 |= s0;
+-		q10_rx.seen1 |= s1;
+-		if (s1 & S1_ERRORS) {
+-			q10_rx.errors++;
+-			dirty = true;
+-		}
+-		if (s0 & S0_WM0_DONE) {
+-			q10_rx.frames++;
+-			if (q10_rx.frames >= frames && !dirty) {
+-				/* the buffer that is not being written; the other one takes what still comes */
+-				q10_rx.good = (rd(RX_VFE, VFE_PINGPONG) & BIT(0)) ? 0 : 1;
+-				return 0;
+-			}
+-			dirty = false;
++		if (q10_rx_look(&more) > 0 && q10_rx.frames >= frames) {
++			q10_rx.good = q10_rx_slot();	/* the other one takes what still comes */
++			return 0;
+ 		}
+ 		usleep_range(1000, 1500);
+ 	}
+@@ -695,6 +803,15 @@ bool q10_rx_off(const void **data, size_t *len)
+ 	bool halted = true;
+ 	int i;
+ 
++	if (q10_rx.irq) {
++		spin_lock_irq(&q10_rx_lock);
++		q10_rx.irq = false;
++		wr(RX_VFE, VFE_IRQ_MASK0, 0);
++		wr(RX_VFE, VFE_IRQ_MASK1, 0);
++		mb();
++		spin_unlock_irq(&q10_rx_lock);
++		free_irq(VFE_IRQ, &q10_rx);
++	}
+ 	if (q10_rx.running) {
+ 		q10_rx_report();
+ 		q10_rx_ispif_cmd(ISPIF_PIX0_STOP);
+@@ -722,14 +839,16 @@ bool q10_rx_off(const void **data, size_t *len)
+ 		q10_rx_csid_reset();
+ 	}
+ 	q10_rx_clocks_off();
+-	if (q10_rx.mapped) {
+-		for (i = 0; i < Q10_RX_NBUFS; i++)
+-			dma_unmap_page(NULL, q10_rx.dma[i], PAGE_SIZE << Q10_RX_ORDER, DMA_BIDIRECTIONAL);
+-		q10_rx.mapped = false;
++	for (i = 0; i < Q10_RX_NBUFS; i++) {
++		if (q10_rx.buf[i])
++			dma_sync_single_for_cpu(NULL, virt_to_phys(q10_rx.buf[i]), Q10_RX_BLOCK_SIZE,
++						DMA_BIDIRECTIONAL);
++		q10_rx_give(q10_rx.buf[i]);
++	}
++	if (q10_rx.good >= 0 && halted && data) {
++		*data = q10_rx.buf[q10_rx.good];
++		*len = q10_rx.len;
+ 	}
+-	if (q10_rx.good < 0 || !halted)
+-		return false;
+-	*data = page_address(q10_rx.page[q10_rx.good]);
+-	*len = q10_rx.len;
+-	return true;
++	q10_rx.buf[0] = q10_rx.buf[1] = NULL;
++	return q10_rx.good >= 0 && halted;
+ }
+diff --git a/arch/arm/mach-msm/board-q10-camera-rx.h b/arch/arm/mach-msm/board-q10-camera-rx.h
+index 44518641..b0657569 100644
+--- a/arch/arm/mach-msm/board-q10-camera-rx.h
++++ b/arch/arm/mach-msm/board-q10-camera-rx.h
+@@ -2,18 +2,56 @@
+ /* Copyright The bb2droid Authors */
+ #ifndef Q10_CAMERA_RX_H
+ #define Q10_CAMERA_RX_H
++#include <linux/sizes.h>
+ #include <linux/types.h>
+ 
++#define Q10_CAM_WIDTH		1024
++#define Q10_CAM_HEIGHT		768
++#define Q10_CAM_LINE		(Q10_CAM_WIDTH * 2)	/* U Y V Y */
++#define Q10_CAM_SIZE		(Q10_CAM_LINE * Q10_CAM_HEIGHT)
++
++#define Q10_RX_BLOCKS		6
++#define Q10_RX_BLOCK_SIZE	SZ_2M
++
+ /* One line of the report; board-q20-camera.c keeps it for /proc/q20_cam. */
+ typedef void (*q10_rx_note_t)(const char *line);
++/*
++ * From the interrupt: a frame ended in @full, damaged unless @whole.  Returns
++ * the address for the frame after the next one; @full again if there is none.
++ */
++typedef dma_addr_t (*q10_rx_done_t)(dma_addr_t full, bool whole);
++
++/* ---- board-q10-camera-rx.c: the receiver; CSI port 0, 4 lanes, 8 bits a sample ---- */
+ 
++/* Takes the memory, at boot; the number of blocks. */
++int q10_rx_init(void);
++/* A block, by its kernel address, or NULL; and back. */
++void *q10_rx_take(void);
++void q10_rx_give(void *p);
+ /*
+- * The receiver of the Q10's camera processor: CSI port 0, 4 lanes, 8 bits a
+- * sample.  All three sleep and are called with the camera lock held.
++ * These sleep and are called with the camera lock held.  @done: a stream into
++ * @slot[0], @slot[1] and what @done returns; without it one picture into the
++ * receiver's own blocks.
+  */
+-int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note);
+-/* The processor sends: waits for @frames frames, keeps the last one. */
++int q10_rx_on(u32 line_bytes, u32 lines, const dma_addr_t *slot, q10_rx_done_t done, q10_rx_note_t note);
++/* One picture: waits for @frames frames, keeps the last one. */
+ int q10_rx_wait(int frames, int ms);
+-/* Stops the receiver, puts the clocks back.  True: @data holds the picture. */
++/* Stops, puts the clocks back.  True: @data holds the picture until the next start. */
+ bool q10_rx_off(const void **data, size_t *len);
++
++/* ---- board-q20-camera.c: the processor; these take the camera lock ---- */
++
++/* Powers and starts everything for one camera; -EBUSY while the other one or a test runs. */
++int q10_cam_stream_on(bool front, const dma_addr_t *slot, q10_rx_done_t done);
++void q10_cam_stream_off(void);
++
++/* ---- board-q10-camera-video.c ---- */
++#ifdef CONFIG_Q10_CAMERA_VIDEO
++void q10_video_init(void);
++/* Suspend or restart ended the stream: its buffers go back with an error. */
++void q10_video_ended(void);
++#else
++static inline void q10_video_init(void) { }
++static inline void q10_video_ended(void) { }
++#endif
+ #endif
+diff --git a/arch/arm/mach-msm/board-q10-camera-video.c b/arch/arm/mach-msm/board-q10-camera-video.c
+new file mode 100644
+index 00000000..5d97ef3c
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q10-camera-video.c
+@@ -0,0 +1,566 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Q10: the two cameras as V4L2 capture devices, cards "q10-rear"
++ * and "q10-front" (q20_cam=q10, test aid).
++ *
++ * One format: 1024x768, V4L2_PIX_FMT_UYVY, as the camera processor sends its
++ * preview, at up to 30 frames a second, fewer in the dark.  MMAP buffers only,
++ * at least three.  Exposure, white balance and focus are the processor's.
++ * STREAMON powers everything, STREAMOFF or the last close powers it off; one
++ * camera at a time, the other one gets -EBUSY.
++ *
++ * The buffers are the receiver's blocks, mapped cached: the caches are taken
++ * care of when a buffer is queued and dequeued.
++ *
++ * Two buffers belong to the receiver.  At the end of a frame its buffer goes
++ * to the reader and the next queued one takes its place; with none queued
++ * the frame is dropped and its buffer used again.
++ */
++#include <linux/dma-mapping.h>
++#include <linux/err.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/ktime.h>
++#include <linux/hrtimer.h>
++#include <linux/list.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/slab.h>
++#include <linux/spinlock.h>
++#include <linux/videodev2.h>
++#include <media/v4l2-dev.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-ioctl.h>
++#include <media/videobuf2-core.h>
++#include <media/videobuf2-memops.h>
++
++#include "board-q10-camera-rx.h"
++
++#define Q10_VIDEO_MIN		3
++#define Q10_VIDEO_SKIP		3	/* the first frames of a stream: exposure starts anywhere */
++
++struct q10_video_mem {
++	void *block;
++	dma_addr_t dma;
++	atomic_t users;
++	struct vb2_vmarea_handler vma;
++};
++
++struct q10_video_buf {
++	struct vb2_buffer vb;		/* first: vb2 allocates it */
++	struct list_head list;
++};
++
++struct q10_video {
++	const char *card;
++	bool front;
++	struct video_device *dev;
++	struct vb2_queue queue;
++	struct mutex lock;		/* the core takes it around every file operation */
++	struct file *owner;		/* whose buffers they are */
++};
++
++static struct v4l2_device q10_v4l2;
++static struct q10_video q10_videos[2] = {
++	{ .card = "q10-rear", .front = false },
++	{ .card = "q10-front", .front = true },
++};
++
++/* The running stream; the spinlock also against the frame interrupt. */
++static DEFINE_SPINLOCK(q10_video_lock);
++static struct {
++	struct q10_video *who;
++	struct list_head waiting;
++	struct q10_video_buf *slot[2];
++	bool ended;			/* by suspend: every buffer fails until STREAMOFF */
++	u32 sequence, dropped;
++} q10_run;
++
++/* ---- memory ---- */
++
++static void q10_mem_put(void *priv)
++{
++	struct q10_video_mem *m = priv;
++
++	if (atomic_dec_and_test(&m->users)) {
++		q10_rx_give(m->block);
++		kfree(m);
++	}
++}
++
++static void *q10_mem_alloc(void *ctx, unsigned long size)
++{
++	struct q10_video_mem *m;
++
++	if (size > Q10_RX_BLOCK_SIZE)
++		return ERR_PTR(-EINVAL);
++	m = kzalloc(sizeof(*m), GFP_KERNEL);
++	if (!m)
++		return ERR_PTR(-ENOMEM);
++	m->block = q10_rx_take();
++	if (!m->block) {
++		kfree(m);
++		return ERR_PTR(-ENOMEM);
++	}
++	m->dma = virt_to_phys(m->block);
++	atomic_set(&m->users, 1);
++	m->vma.refcount = &m->users;
++	m->vma.put = q10_mem_put;
++	m->vma.arg = m;
++	return m;
++}
++
++static unsigned int q10_mem_users(void *priv)
++{
++	return atomic_read(&((struct q10_video_mem *)priv)->users);
++}
++
++static int q10_mem_mmap(void *priv, struct vm_area_struct *vma)
++{
++	struct q10_video_mem *m = priv;
++	unsigned long size = vma->vm_end - vma->vm_start;
++	int rc;
++
++	if (size > Q10_RX_BLOCK_SIZE)
++		return -EINVAL;
++	rc = remap_pfn_range(vma, vma->vm_start, m->dma >> PAGE_SHIFT, size, vma->vm_page_prot);
++	if (rc)
++		return rc;
++	vma->vm_flags |= VM_DONTEXPAND | VM_RESERVED;
++	vma->vm_private_data = &m->vma;
++	vma->vm_ops = &vb2_common_vm_ops;
++	vma->vm_ops->open(vma);
++	return 0;
++}
++
++static void *q10_mem_vaddr(void *priv)
++{
++	return ((struct q10_video_mem *)priv)->block;
++}
++
++static void *q10_mem_cookie(void *priv)
++{
++	return &((struct q10_video_mem *)priv)->dma;
++}
++
++static const struct vb2_mem_ops q10_mem_ops = {
++	.alloc = q10_mem_alloc,
++	.put = q10_mem_put,
++	.vaddr = q10_mem_vaddr,
++	.cookie = q10_mem_cookie,
++	.num_users = q10_mem_users,
++	.mmap = q10_mem_mmap,
++};
++
++static dma_addr_t q10_buf_dma(struct vb2_buffer *vb)
++{
++	return *(dma_addr_t *)vb2_plane_cookie(vb, 0);
++}
++
++/* ---- frames ---- */
++
++static dma_addr_t q10_video_done(dma_addr_t full, bool whole)
++{
++	struct q10_video_buf *b, *next;
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&q10_video_lock, flags);
++	for (i = 0; i < 2; i++)
++		if (q10_run.slot[i] && q10_buf_dma(&q10_run.slot[i]->vb) == full)
++			break;
++	if (i == 2)
++		goto out;
++	b = q10_run.slot[i];
++	if (q10_run.sequence++ < Q10_VIDEO_SKIP || !whole || list_empty(&q10_run.waiting)) {
++		q10_run.dropped++;
++		goto out;
++	}
++	next = list_first_entry(&q10_run.waiting, struct q10_video_buf, list);
++	list_del(&next->list);
++	q10_run.slot[i] = next;
++	full = q10_buf_dma(&next->vb);
++	b->vb.v4l2_buf.timestamp = ktime_to_timeval(ktime_get());
++	b->vb.v4l2_buf.sequence = q10_run.sequence - 1;
++	b->vb.v4l2_buf.field = V4L2_FIELD_NONE;
++	vb2_buffer_done(&b->vb, VB2_BUF_STATE_DONE);
++out:
++	spin_unlock_irqrestore(&q10_video_lock, flags);
++	return full;
++}
++
++/* Every buffer the driver holds goes back, with an error. */
++static void q10_video_return_all(void)
++{
++	struct q10_video_buf *b, *n;
++	unsigned long flags;
++	int i;
++
++	spin_lock_irqsave(&q10_video_lock, flags);
++	for (i = 0; i < 2; i++) {
++		if (q10_run.slot[i])
++			vb2_buffer_done(&q10_run.slot[i]->vb, VB2_BUF_STATE_ERROR);
++		q10_run.slot[i] = NULL;
++	}
++	list_for_each_entry_safe(b, n, &q10_run.waiting, list) {
++		list_del(&b->list);
++		vb2_buffer_done(&b->vb, VB2_BUF_STATE_ERROR);
++	}
++	spin_unlock_irqrestore(&q10_video_lock, flags);
++}
++
++void q10_video_ended(void)
++{
++	spin_lock_irq(&q10_video_lock);
++	q10_run.ended = true;
++	spin_unlock_irq(&q10_video_lock);
++	q10_video_return_all();
++}
++
++/* ---- the queue ---- */
++
++static int q10_queue_setup(struct vb2_queue *q, const struct v4l2_format *fmt, unsigned int *buffers,
++			   unsigned int *planes, unsigned int sizes[], void *ctx[])
++{
++	*buffers = clamp_t(unsigned int, *buffers, Q10_VIDEO_MIN, Q10_RX_BLOCKS);
++	*planes = 1;
++	sizes[0] = Q10_CAM_SIZE;
++	return 0;
++}
++
++static void q10_wait_prepare(struct vb2_queue *q)
++{
++	mutex_unlock(&((struct q10_video *)q->drv_priv)->lock);
++}
++
++static void q10_wait_finish(struct vb2_queue *q)
++{
++	mutex_lock(&((struct q10_video *)q->drv_priv)->lock);
++}
++
++static int q10_buf_prepare(struct vb2_buffer *vb)
++{
++	dma_sync_single_for_device(NULL, q10_buf_dma(vb), Q10_CAM_SIZE, DMA_FROM_DEVICE);
++	vb2_set_plane_payload(vb, 0, Q10_CAM_SIZE);
++	return 0;
++}
++
++static int q10_buf_finish(struct vb2_buffer *vb)
++{
++	dma_sync_single_for_cpu(NULL, q10_buf_dma(vb), Q10_CAM_SIZE, DMA_FROM_DEVICE);
++	return 0;
++}
++
++/* Only for a queue that owns q10_run: vb2 hands buffers over at STREAMON and later. */
++static void q10_buf_queue(struct vb2_buffer *vb)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&q10_video_lock, flags);
++	if (q10_run.who == vb->vb2_queue->drv_priv && !q10_run.ended)
++		list_add_tail(&container_of(vb, struct q10_video_buf, vb)->list, &q10_run.waiting);
++	else
++		vb2_buffer_done(vb, VB2_BUF_STATE_ERROR);
++	spin_unlock_irqrestore(&q10_video_lock, flags);
++}
++
++static int q10_start_streaming(struct vb2_queue *q, unsigned int count)
++{
++	struct q10_video *v = q->drv_priv;
++	dma_addr_t slot[2];
++	int i, rc;
++
++	if (count < Q10_VIDEO_MIN) {
++		q10_video_return_all();
++		return -EINVAL;
++	}
++	spin_lock_irq(&q10_video_lock);
++	for (i = 0; i < 2; i++) {
++		q10_run.slot[i] = list_first_entry(&q10_run.waiting, struct q10_video_buf, list);
++		list_del(&q10_run.slot[i]->list);
++		slot[i] = q10_buf_dma(&q10_run.slot[i]->vb);
++	}
++	q10_run.sequence = 0;
++	q10_run.dropped = 0;
++	spin_unlock_irq(&q10_video_lock);
++	rc = q10_cam_stream_on(v->front, slot, q10_video_done);
++	if (rc)
++		q10_video_return_all();
++	return rc;
++}
++
++static int q10_stop_streaming(struct vb2_queue *q)
++{
++	q10_cam_stream_off();
++	q10_video_return_all();
++	pr_info("q20: cam: %s: %u frames, %u of them dropped\n", ((struct q10_video *)q->drv_priv)->card,
++		q10_run.sequence, q10_run.dropped);
++	return 0;
++}
++
++static const struct vb2_ops q10_queue_ops = {
++	.queue_setup = q10_queue_setup,
++	.wait_prepare = q10_wait_prepare,
++	.wait_finish = q10_wait_finish,
++	.buf_prepare = q10_buf_prepare,
++	.buf_finish = q10_buf_finish,
++	.buf_queue = q10_buf_queue,
++	.start_streaming = q10_start_streaming,
++	.stop_streaming = q10_stop_streaming,
++};
++
++/* ---- ioctls ---- */
++
++static struct q10_video *q10_of(struct file *file)
++{
++	return video_drvdata(file);
++}
++
++static bool q10_foreign(struct file *file)
++{
++	return q10_of(file)->owner != file;
++}
++
++static int q10_querycap(struct file *file, void *fh, struct v4l2_capability *cap)
++{
++	strlcpy(cap->driver, "q10-camera", sizeof(cap->driver));
++	strlcpy(cap->card, q10_of(file)->card, sizeof(cap->card));
++	strlcpy(cap->bus_info, "platform:q10-camera", sizeof(cap->bus_info));
++	cap->capabilities = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
++	return 0;
++}
++
++static int q10_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
++{
++	if (f->index)
++		return -EINVAL;
++	f->flags = 0;
++	f->pixelformat = V4L2_PIX_FMT_UYVY;
++	strlcpy(f->description, "YUV 4:2:2 (UYVY)", sizeof(f->description));
++	return 0;
++}
++
++static int q10_fmt(struct file *file, void *fh, struct v4l2_format *f)
++{
++	memset(&f->fmt.pix, 0, sizeof(f->fmt.pix));
++	f->fmt.pix.width = Q10_CAM_WIDTH;
++	f->fmt.pix.height = Q10_CAM_HEIGHT;
++	f->fmt.pix.pixelformat = V4L2_PIX_FMT_UYVY;
++	f->fmt.pix.field = V4L2_FIELD_NONE;
++	f->fmt.pix.bytesperline = Q10_CAM_LINE;
++	f->fmt.pix.sizeimage = Q10_CAM_SIZE;
++	f->fmt.pix.colorspace = V4L2_COLORSPACE_JPEG;
++	return 0;
++}
++
++static int q10_enum_framesizes(struct file *file, void *fh, struct v4l2_frmsizeenum *s)
++{
++	if (s->index || s->pixel_format != V4L2_PIX_FMT_UYVY)
++		return -EINVAL;
++	s->type = V4L2_FRMSIZE_TYPE_DISCRETE;
++	s->discrete.width = Q10_CAM_WIDTH;
++	s->discrete.height = Q10_CAM_HEIGHT;
++	return 0;
++}
++
++static int q10_enum_input(struct file *file, void *fh, struct v4l2_input *in)
++{
++	if (in->index)
++		return -EINVAL;
++	strlcpy(in->name, q10_of(file)->card, sizeof(in->name));
++	in->type = V4L2_INPUT_TYPE_CAMERA;
++	return 0;
++}
++
++static int q10_g_input(struct file *file, void *fh, unsigned int *i)
++{
++	*i = 0;
++	return 0;
++}
++
++static int q10_s_input(struct file *file, void *fh, unsigned int i)
++{
++	return i ? -EINVAL : 0;
++}
++
++static int q10_reqbufs(struct file *file, void *fh, struct v4l2_requestbuffers *rb)
++{
++	struct q10_video *v = q10_of(file);
++	int rc;
++
++	if (v->owner && v->owner != file)
++		return -EBUSY;
++	rc = vb2_reqbufs(&v->queue, rb);
++	if (!rc)
++		v->owner = rb->count ? file : NULL;
++	return rc;
++}
++
++static int q10_querybuf(struct file *file, void *fh, struct v4l2_buffer *b)
++{
++	return vb2_querybuf(&q10_of(file)->queue, b);
++}
++
++static int q10_qbuf(struct file *file, void *fh, struct v4l2_buffer *b)
++{
++	return q10_foreign(file) ? -EBUSY : vb2_qbuf(&q10_of(file)->queue, b);
++}
++
++static int q10_dqbuf(struct file *file, void *fh, struct v4l2_buffer *b)
++{
++	return q10_foreign(file) ? -EBUSY : vb2_dqbuf(&q10_of(file)->queue, b, file->f_flags & O_NONBLOCK);
++}
++
++static int q10_streamon(struct file *file, void *fh, enum v4l2_buf_type t)
++{
++	struct q10_video *v = q10_of(file);
++	bool mine = false;
++	int rc;
++
++	if (q10_foreign(file) || v->queue.streaming)
++		return -EBUSY;
++	spin_lock_irq(&q10_video_lock);
++	if (!q10_run.who) {
++		q10_run.who = v;
++		q10_run.ended = false;
++		INIT_LIST_HEAD(&q10_run.waiting);
++		mine = true;
++	}
++	spin_unlock_irq(&q10_video_lock);
++	if (!mine)
++		return -EBUSY;
++	rc = vb2_streamon(&v->queue, t);
++	if (rc) {
++		spin_lock_irq(&q10_video_lock);
++		q10_run.who = NULL;
++		spin_unlock_irq(&q10_video_lock);
++	}
++	return rc;
++}
++
++static void q10_let_go(struct q10_video *v)
++{
++	spin_lock_irq(&q10_video_lock);
++	if (q10_run.who == v)
++		q10_run.who = NULL;
++	spin_unlock_irq(&q10_video_lock);
++}
++
++static int q10_streamoff(struct file *file, void *fh, enum v4l2_buf_type t)
++{
++	struct q10_video *v = q10_of(file);
++	int rc;
++
++	if (q10_foreign(file))
++		return -EBUSY;
++	rc = vb2_streamoff(&v->queue, t);
++	if (!rc)
++		q10_let_go(v);
++	return rc;
++}
++
++static const struct v4l2_ioctl_ops q10_ioctls = {
++	.vidioc_querycap = q10_querycap,
++	.vidioc_enum_fmt_vid_cap = q10_enum_fmt,
++	.vidioc_g_fmt_vid_cap = q10_fmt,
++	.vidioc_s_fmt_vid_cap = q10_fmt,
++	.vidioc_try_fmt_vid_cap = q10_fmt,
++	.vidioc_enum_framesizes = q10_enum_framesizes,
++	.vidioc_enum_input = q10_enum_input,
++	.vidioc_g_input = q10_g_input,
++	.vidioc_s_input = q10_s_input,
++	.vidioc_reqbufs = q10_reqbufs,
++	.vidioc_querybuf = q10_querybuf,
++	.vidioc_qbuf = q10_qbuf,
++	.vidioc_dqbuf = q10_dqbuf,
++	.vidioc_streamon = q10_streamon,
++	.vidioc_streamoff = q10_streamoff,
++};
++
++static int q10_open(struct file *file)
++{
++	return 0;
++}
++
++static int q10_release(struct file *file)
++{
++	struct q10_video *v = q10_of(file);
++
++	if (v->owner == file) {
++		vb2_queue_release(&v->queue);
++		q10_let_go(v);
++		v->owner = NULL;
++	}
++	return 0;
++}
++
++static unsigned int q10_poll(struct file *file, struct poll_table_struct *wait)
++{
++	return q10_foreign(file) ? POLLERR : vb2_poll(&q10_of(file)->queue, file, wait);
++}
++
++static int q10_mmap(struct file *file, struct vm_area_struct *vma)
++{
++	return q10_foreign(file) ? -EBUSY : vb2_mmap(&q10_of(file)->queue, vma);
++}
++
++static const struct v4l2_file_operations q10_fops = {
++	.owner = THIS_MODULE,
++	.open = q10_open,
++	.release = q10_release,
++	.poll = q10_poll,
++	.mmap = q10_mmap,
++	.unlocked_ioctl = video_ioctl2,
++};
++
++/* ---- start ---- */
++
++static int __init q10_video_add(struct q10_video *v)
++{
++	struct vb2_queue *q = &v->queue;
++	int rc;
++
++	mutex_init(&v->lock);
++	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++	q->io_modes = VB2_MMAP;
++	q->ops = &q10_queue_ops;
++	q->mem_ops = &q10_mem_ops;
++	q->drv_priv = v;
++	q->buf_struct_size = sizeof(struct q10_video_buf);
++	rc = vb2_queue_init(q);
++	if (rc)
++		return rc;
++	v->dev = video_device_alloc();
++	if (!v->dev)
++		return -ENOMEM;
++	strlcpy(v->dev->name, v->card, sizeof(v->dev->name));
++	v->dev->v4l2_dev = &q10_v4l2;
++	v->dev->fops = &q10_fops;
++	v->dev->ioctl_ops = &q10_ioctls;
++	v->dev->release = video_device_release;
++	v->dev->lock = &v->lock;
++	video_set_drvdata(v->dev, v);
++	rc = video_register_device(v->dev, VFL_TYPE_GRABBER, -1);
++	if (rc) {
++		video_device_release(v->dev);
++		v->dev = NULL;
++		return rc;
++	}
++	pr_info("q20: cam: %s is %s\n", v->card, video_device_node_name(v->dev));
++	return 0;
++}
++
++void __init q10_video_init(void)
++{
++	int i, rc;
++
++	INIT_LIST_HEAD(&q10_run.waiting);
++	strlcpy(q10_v4l2.name, "q10-camera", sizeof(q10_v4l2.name));
++	rc = v4l2_device_register(NULL, &q10_v4l2);
++	for (i = 0; !rc && i < ARRAY_SIZE(q10_videos); i++)
++		rc = q10_video_add(&q10_videos[i]);
++	if (rc)
++		pr_err("q20: cam: video devices not registered (%d)\n", rc);
++}
+diff --git a/arch/arm/mach-msm/board-q20-camera.c b/arch/arm/mach-msm/board-q20-camera.c
+index 5e3c3b9a..3b0f55e9 100644
+--- a/arch/arm/mach-msm/board-q20-camera.c
++++ b/arch/arm/mach-msm/board-q20-camera.c
+@@ -145,6 +145,7 @@
+ #include <linux/gpio.h>
+ #include <linux/interrupt.h>
+ #include <linux/wait.h>
++#include <linux/workqueue.h>
+ #include <linux/proc_fs.h>
+ #include <linux/seq_file.h>
+ #include <linux/uaccess.h>
+@@ -1436,6 +1437,7 @@ static noinline struct i2c_adapter * __init q20_cam_bus_up(void)
+  * reads what it says about itself.  "grab rear" and "grab front" then let it
+  * send that camera's preview for about a second and keep one picture of it
+  * (board-q10-camera-rx.c): /proc/q20_cam_frame, 1024x768, U Y V Y bytes.
++ * board-q10-camera-video.c offers the same preview as two V4L2 devices.
+  *
+  * The processor's flash holds its only program: a failed write would end
+  * the camera.  So there is no general write here.  What can be sent is
+@@ -1747,10 +1749,9 @@ static int q10_isp_start(void)
+ 
+ /* ---- one picture of the preview ---- */
+ 
+-#define Q10_ISP_WIDTH		1024
+-#define Q10_ISP_HEIGHT		768
+ #define Q10_ISP_FRAMES		30	/* exposure and white balance settle meanwhile */
+-#define Q10_ISP_FRAMES_MS	6000	/* the processor sends fewer a second in the dark */
++#define Q10_ISP_FRAMES_LENS	75	/* and the lens finds its place */
++#define Q10_ISP_FRAMES_MS	10000	/* the processor sends fewer a second in the dark */
+ 
+ /* Category, byte, length; the value for the rear and for the front camera. */
+ struct q10_isp_word { u8 cat, byte, len; u32 rear, front; };
+@@ -1783,6 +1784,15 @@ static const struct q10_isp_word q10_isp_preview[] = {
+ };
+ static const struct q10_isp_word q10_isp_go[] = { { 0x00, 0x0B, 1, 2, 2 } };
+ static const struct q10_isp_word q10_isp_gone[] = { { 0x03, 0x50, 1, 2, 2 }, { 0x03, 0x36, 1, 0, 0 } };
++/* The lens of the rear camera: ready, awake, then focus by itself and go on doing so. */
++static const struct q10_isp_word q10_isp_lens_stop[] = { { 0x0A, 0x02, 1, 0, 0 } };
++static const struct q10_isp_word q10_isp_lens_wake[] = { { 0x0A, 0x01, 1, 1, 1 } };
++static const struct q10_isp_word q10_isp_lens_run[] = {
++	{ 0x0A, 0x00, 1, 6, 6 }, { 0x00, 0x10, 1, 3, 3 }, { 0x00, 0x11, 1, 0x80, 0x80 }, { 0x0A, 0x02, 1, 1, 1 },
++};
++static const struct q10_isp_word q10_isp_lens_park[] = {
++	{ 0x00, 0x11, 1, 0, 0 }, { 0x0A, 0x02, 1, 0, 0 }, { 0x0A, 0x00, 1, 0, 0 }, { 0x0A, 0x01, 1, 5, 5 },
++};
+ static const struct q10_isp_word q10_isp_halt[] = { { 0x00, 0x10, 1, 1, 1 }, { 0x00, 0x0B, 1, 1, 1 } };
+ 
+ static const u8 *q10_isp_frame;		/* the last picture, in the receiver's memory */
+@@ -1832,33 +1842,90 @@ static void q10_isp_measure(char *out, size_t n)
+ 		 lo[2], sum[2] / pairs, hi[2], lo[3], sum[3] / pairs, hi[3]);
+ }
+ 
+-static int q10_isp_picture(bool front)
++static bool q10_isp_lens;		/* it runs: to be parked */
++
++static int q10_isp_poll(u8 cat, u8 byte, u32 want, int ms)
++{
++	ktime_t end = ktime_add_us(ktime_get(), ms * 1000);
++	u32 v = ~0;
++	int rc;
++
++	do {
++		rc = q10_isp_read(cat, byte, 1, &v);
++		if (!rc && v == want)
++			return 0;
++		usleep_range(5000, 6000);
++	} while (ktime_to_ns(ktime_get()) < ktime_to_ns(end));
++	q20_cam_note("isp: lens: %02x,%02x stays 0x%x, not 0x%x (%d)", cat, byte, v, want, rc);
++	return -ETIMEDOUT;
++}
++
++/* A lens that does not answer costs the focus, not the picture. */
++static bool q10_isp_focus(void)
++{
++	if (q10_isp_words(q10_isp_lens_stop, ARRAY_SIZE(q10_isp_lens_stop), false, "lens") ||
++	    q10_isp_poll(0x0A, 0x02, 0, 200) || q10_isp_poll(0x0A, 0x0B, 0, 500) ||
++	    q10_isp_words(q10_isp_lens_wake, ARRAY_SIZE(q10_isp_lens_wake), false, "lens"))
++		return false;
++	q10_isp_lens = true;
++	if (q10_isp_poll(0x0A, 0x01, 1, 1000) ||
++	    q10_isp_words(q10_isp_lens_run, ARRAY_SIZE(q10_isp_lens_run), false, "lens"))
++		return false;
++	q20_cam_note("isp: the lens focuses");
++	return true;
++}
++
++/* The receiver first, then the processor's preview into it. */
++static int q10_isp_preview_on(bool front, const dma_addr_t *slot, q10_rx_done_t done)
+ {
+-	const void *data;
+ 	int seen, rc;
+-	size_t len;
+ 
+ 	rc = q10_isp_words(q10_isp_preview, ARRAY_SIZE(q10_isp_preview), front, "preview set-up");
++	if (!rc)
++		rc = q10_rx_on(Q10_CAM_LINE, Q10_CAM_HEIGHT, slot, done, q10_isp_rx_note);
+ 	if (rc)
+ 		return rc;
+-	rc = q10_rx_on(Q10_ISP_WIDTH * 2, Q10_ISP_HEIGHT, q10_isp_rx_note);
++	seen = atomic_read(&q10_isp_edges);
++	rc = q10_isp_words(q10_isp_go, ARRAY_SIZE(q10_isp_go), front, "preview");
++	if (!rc)
++		rc = q10_isp_done(seen, Q10_ISP_START_MS);
++	if (rc)
++		q20_cam_note("isp: no preview (%d)", rc);
++	else
++		rc = q10_isp_words(q10_isp_gone, ARRAY_SIZE(q10_isp_gone), front, "preview");
++	return rc;
++}
++
++/* After any end of q10_isp_preview_on(). */
++static bool q10_isp_preview_off(const void **data, size_t *len)
++{
++	int seen;
++
++	if (q10_isp_lens)
++		q10_isp_words(q10_isp_lens_park, ARRAY_SIZE(q10_isp_lens_park), false, "lens");
++	seen = atomic_read(&q10_isp_edges);
++	if (!q10_isp_words(q10_isp_halt, ARRAY_SIZE(q10_isp_halt), false, "preview end"))
++		q10_isp_done(seen, 1000);
++	if (q10_isp_lens)
++		q10_isp_poll(0x0A, 0x01, 5, 1000);
++	q10_isp_lens = false;
++	msleep(40);		/* the frame under way */
++	return q10_rx_off(data, len);
++}
++
++static int q10_isp_picture(bool front)
++{
++	const void *data;
++	int rc, frames = Q10_ISP_FRAMES;
++	size_t len;
++
++	rc = q10_isp_preview_on(front, NULL, NULL);
+ 	if (!rc) {
+-		seen = atomic_read(&q10_isp_edges);
+-		rc = q10_isp_words(q10_isp_go, ARRAY_SIZE(q10_isp_go), front, "preview");
+-		if (!rc)
+-			rc = q10_isp_done(seen, Q10_ISP_START_MS);
+-		if (rc)
+-			q20_cam_note("isp: no preview (%d)", rc);
+-		else
+-			rc = q10_isp_words(q10_isp_gone, ARRAY_SIZE(q10_isp_gone), front, "preview");
+-		if (!rc)
+-			rc = q10_rx_wait(Q10_ISP_FRAMES, Q10_ISP_FRAMES_MS);
+-		seen = atomic_read(&q10_isp_edges);
+-		if (!q10_isp_words(q10_isp_halt, ARRAY_SIZE(q10_isp_halt), front, "preview end"))
+-			q10_isp_done(seen, 1000);
+-		msleep(40);		/* the frame under way */
++		if (!front && q10_isp_focus())
++			frames = Q10_ISP_FRAMES_LENS;
++		rc = q10_rx_wait(frames, Q10_ISP_FRAMES_MS);
+ 	}
+-	if (q10_rx_off(&data, &len) && !rc) {
++	if (q10_isp_preview_off(&data, &len) && !rc) {
+ 		q10_isp_frame = data;
+ 		q10_isp_frame_len = len;
+ 	} else if (!rc) {
+@@ -1867,13 +1934,15 @@ static int q10_isp_picture(bool front)
+ 	return rc;
+ }
+ 
+-enum { Q10_ISP_PROBE, Q10_ISP_RUN, Q10_ISP_REAR, Q10_ISP_FRONT };
++/* ---- on and off ---- */
+ 
+-/* Lock held. */
+-static int q10_isp_probe(int what)
++static int q10_isp_irq_line;
++static bool q10_isp_streams;		/* a V4L2 stream holds the processor */
++
++/* From nothing to a powered processor whose flash version is known.  Lock held. */
++static int q10_isp_open(char *verdict, size_t n)
+ {
+-	char verdict[200];
+-	int i, irq, n = 0, rc;
++	int i, rc;
+ 	u32 v = 0;
+ 
+ 	q20_cam_st.probes++;
+@@ -1885,21 +1954,22 @@ static int q10_isp_probe(int what)
+ 	q20_cam_snapshot(&q20_cam_now);
+ 	rc = -EBUSY;
+ 	if (!q20_cam_ready || q20_cam_dead || q20_cam_asleep) {
+-		snprintf(verdict, sizeof(verdict), "refused: no bus, or suspend or restart under way");
++		snprintf(verdict, n, "refused: no bus, or suspend or restart under way");
+ 		goto refused;
+ 	}
+ 	if (q20_cam_rpm_dead || q20_cam_rail_left || q20_cam_rpm_no_on) {
+-		snprintf(verdict, sizeof(verdict), "refused until the next boot: L16 did not switch cleanly");
++		snprintf(verdict, n, "refused until the next boot: L16 did not switch cleanly");
+ 		goto refused;
+ 	}
+-	strcpy(verdict, "refused: ");
+-	if (!q10_isp_judge(verdict + 9, sizeof(verdict) - 9))
++	strlcpy(verdict, "refused: ", n);
++	if (!q10_isp_judge(verdict + 9, n - 9))
+ 		goto refused;
+ 	atomic_set(&q10_isp_edges, 0);
+-	irq = gpio_to_irq(Q10_ISP_INT);
+-	rc = irq < 0 ? irq : request_irq(irq, q10_isp_irq, IRQF_TRIGGER_RISING, "q10-isp", &q10_isp_wq);
++	q10_isp_irq_line = gpio_to_irq(Q10_ISP_INT);
++	rc = q10_isp_irq_line < 0 ? q10_isp_irq_line :
++		request_irq(q10_isp_irq_line, q10_isp_irq, IRQF_TRIGGER_RISING, "q10-isp", &q10_isp_wq);
+ 	if (rc) {
+-		snprintf(verdict, sizeof(verdict), "refused: no interrupt for TLMM %u (%d)", Q10_ISP_INT, rc);
++		snprintf(verdict, n, "refused: no interrupt for TLMM %u (%d)", Q10_ISP_INT, rc);
+ 		goto refused;
+ 	}
+ 
+@@ -1914,9 +1984,47 @@ static int q10_isp_probe(int what)
+ 	if (!rc)
+ 		rc = q10_isp_version(&v);
+ 	if (rc)
+-		snprintf(verdict, sizeof(verdict), "isp: no version (%d)", rc);
++		snprintf(verdict, n, "isp: no version (%d)", rc);
+ 	else
+-		snprintf(verdict, sizeof(verdict), "isp: M9MO answers, stored program version %04x", v);
++		snprintf(verdict, n, "isp: M9MO answers, stored program version %04x", v);
++	return rc;
++
++refused:
++	q20_cam_st.refused++;
++	return rc;
++}
++
++/* After any end of q10_isp_open(). */
++static void q10_isp_close(void)
++{
++	if (!q10_isp_on)
++		return;
++	q10_isp_power_down();
++	free_irq(q10_isp_irq_line, &q10_isp_wq);
++	q20_cam_last.powered_us = ktime_to_us(ktime_sub(ktime_get(), q20_cam_pw.t0));
++	q20_cam_note("isp: off, %d edges", atomic_read(&q10_isp_edges));
++	q10_isp_on = false;
++	q20_cam_pw.powered = false;
++}
++
++static void q10_isp_verdict(const char *verdict, int rc)
++{
++	strlcpy(q20_cam_last.verdict, verdict, sizeof(q20_cam_last.verdict));
++	q20_cam_last.rc = rc;
++	q20_cam_log("%s", verdict);
++}
++
++enum { Q10_ISP_PROBE, Q10_ISP_RUN, Q10_ISP_REAR, Q10_ISP_FRONT };
++
++/* Lock held. */
++static int q10_isp_probe(int what)
++{
++	char verdict[200];
++	int n = 0, rc;
++
++	if (q10_isp_streams)
++		return -EBUSY;
++	rc = q10_isp_open(verdict, sizeof(verdict));
+ 	if (!rc && what != Q10_ISP_PROBE) {
+ 		rc = q10_isp_start();
+ 		snprintf(verdict + strlen(verdict), sizeof(verdict) - strlen(verdict),
+@@ -1930,27 +2038,81 @@ static int q10_isp_probe(int what)
+ 		else
+ 			n += scnprintf(verdict + n, sizeof(verdict) - n, "a picture, ");
+ 	}
+-	q10_isp_power_down();
+-	free_irq(irq, &q10_isp_wq);
+-	q20_cam_last.powered_us = ktime_to_us(ktime_sub(ktime_get(), q20_cam_pw.t0));
+-	q20_cam_note("isp: off, %d edges", atomic_read(&q10_isp_edges));
+-	q10_isp_on = false;
+-	q20_cam_pw.powered = false;
++	q10_isp_close();
+ 	if (q10_isp_frame)
+ 		q10_isp_measure(verdict + n, sizeof(verdict) - n);
+-	strlcpy(q20_cam_last.verdict, verdict, sizeof(q20_cam_last.verdict));
+-	q20_cam_last.rc = rc;
+-	q20_cam_log("%s", verdict);
++	q10_isp_verdict(verdict, rc);
+ 	return rc;
++}
+ 
+-refused:
+-	q20_cam_st.refused++;
+-	strlcpy(q20_cam_last.verdict, verdict, sizeof(q20_cam_last.verdict));
+-	q20_cam_last.rc = rc;
+-	q20_cam_log("isp: %s", verdict);
++/* The lens takes up to 2 s to answer: not while the app waits for its stream. */
++static void q10_isp_focus_fn(struct work_struct *w)
++{
++	mutex_lock(&q20_cam_lock);
++	if (q10_isp_streams && !q10_isp_lens)
++		q10_isp_focus();
++	mutex_unlock(&q20_cam_lock);
++}
++static DECLARE_WORK(q10_isp_focus_work, q10_isp_focus_fn);
++
++int q10_cam_stream_on(bool front, const dma_addr_t *slot, q10_rx_done_t done)
++{
++	char verdict[200];
++	int rc;
++
++	mutex_lock(&q20_cam_lock);
++	if (q10_isp_streams) {
++		mutex_unlock(&q20_cam_lock);
++		return -EBUSY;
++	}
++	rc = q10_isp_open(verdict, sizeof(verdict));
++	if (!rc) {
++		rc = q10_isp_start();
++		if (!rc) {
++			rc = q10_isp_preview_on(front, slot, done);
++			if (rc)
++				q10_isp_preview_off(NULL, NULL);
++		}
++		snprintf(verdict, sizeof(verdict), "isp: %s: %s (%d)", front ? "front" : "rear",
++			 rc ? "NO stream" : "streams", rc);
++	}
++	if (rc)
++		q10_isp_close();
++	else
++		q10_isp_streams = true;
++	q10_isp_verdict(verdict, rc);
++	if (!rc && !front)
++		schedule_work(&q10_isp_focus_work);
++	mutex_unlock(&q20_cam_lock);
+ 	return rc;
+ }
+ 
++/* Lock held. */
++static void q10_isp_stream_end(void)
++{
++	if (!q10_isp_streams)
++		return;
++	q10_isp_preview_off(NULL, NULL);
++	q10_isp_close();
++	q10_isp_streams = false;
++}
++
++void q10_cam_stream_off(void)
++{
++	mutex_lock(&q20_cam_lock);
++	q10_isp_stream_end();
++	mutex_unlock(&q20_cam_lock);
++}
++
++/* Suspend and restart, lock held. */
++static void q10_isp_stream_cut(void)
++{
++	if (!q10_isp_streams)
++		return;
++	q10_isp_stream_end();
++	q10_video_ended();
++}
++
+ /* ======================================================================== */
+ /* Suspend, reboot, panic                                                   */
+ /* ======================================================================== */
+@@ -1961,6 +2123,7 @@ static int q20_cam_pm_event(struct notifier_block *nb, unsigned long ev, void *p
+ 	case PM_SUSPEND_PREPARE:
+ 	case PM_HIBERNATION_PREPARE:
+ 		mutex_lock(&q20_cam_lock);	/* a running probe powers down first */
++		q10_isp_stream_cut();
+ 		q20_cam_asleep = true;
+ 		mutex_unlock(&q20_cam_lock);
+ 		break;
+@@ -1981,6 +2144,7 @@ static struct notifier_block q20_cam_pm_nb = {
+ static int q20_cam_reboot_event(struct notifier_block *nb, unsigned long ev, void *p)
+ {
+ 	mutex_lock(&q20_cam_lock);	/* a running probe powers down first */
++	q10_isp_stream_cut();
+ 	q20_cam_dead = true;
+ 	mutex_unlock(&q20_cam_lock);
+ 	return NOTIFY_DONE;
+@@ -2224,6 +2388,11 @@ static int __init q20_cam_init(void)
+ 	}
+ 	if (!proc_create("q20_cam", S_IRUSR | S_IWUSR, NULL, &q20_cam_proc_fops))
+ 		pr_err("q20: cam: no /proc/q20_cam\n");
++	if (q20_cam_q10) {
++		pr_info("q20: cam: %d of %d picture blocks\n", q10_rx_init(), Q10_RX_BLOCKS);
++		if (q20_cam_ready)
++			q10_video_init();
++	}
+ 	if (q20_cam_q10 && !proc_create("q20_cam_frame", S_IRUSR, NULL, &q10_isp_frame_fops))
+ 		pr_err("q20: cam: no /proc/q20_cam_frame\n");
+ 	pr_info("q20: cam: %s\n", q20_cam_state);
+-- 
+2.43.0
+
