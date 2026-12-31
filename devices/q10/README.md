@@ -2,8 +2,8 @@
 <!-- Copyright The bb2droid Authors -->
 # BlackBerry Q10 (SQN100-3)
 
-Our own port on top of bb2droid (meowingwhitey): the BB10-side profile, kernel patches 0105-0120 (AMOLED takeover in
-DSI video mode, buffer flips, maXTouch, key scanner restart, SLIMbus interrupts, charger plug, camera processor probe, the cameras' preview as V4L2 devices, IPv6 path MTU, GPU at 266 MHz) and the boot script. The Android device tree is the one in
+Our own port on top of bb2droid (meowingwhitey): the BB10-side profile, kernel patches 0105-0121 (AMOLED takeover in
+DSI video mode, buffer flips, maXTouch, key scanner restart, SLIMbus interrupts, charger plug, camera processor probe, the cameras' preview as V4L2 devices, IPv6 path MTU, GPU at 266 MHz, screen brightness) and the boot script. The Android device tree is the one in
 `devices/classic/android`.
 
 ## Build and boot from the microSD card (host: WSL, repository root)
