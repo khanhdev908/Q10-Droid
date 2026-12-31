@@ -9,12 +9,13 @@
 # opens a few pages in the phone's browser and keeps what Chromium logs and a picture of the screen (q10-web-1.png ...).  -Mtu sends big packets over
 # IPv6, then makes them smaller (1400 bytes, until Wi-Fi reconnects or a reboot; -Mtu writes nothing else) and tries again.  With
 # -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
-# the bytes as they came in q10-rear.uyvy).
+# the bytes as they came in q10-rear.uyvy).  -Dim sends brightness commands to the AMOLED (what BB10 sends when its slider moves; a reboot clears
+# them) and says on the PC what the screen should do: watch the phone while it runs.
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -96,6 +97,22 @@ if ($Mtu) {
         $try,
         $count)
 }
+$say = @{}
+if ($Dim) {
+    $dcs = '/sys/devices/platform/q20-fb/dcs'
+    # F8: its 18th byte is how long the pixels are off in a frame, 02 = full light ... B4 = dark; the rest as BB10 sends it
+    $duty = "echo 'w f8 36 1b 00 00 00 82 00 1f 74 07 12 4f 3a 00 00 00 20 {0}' > $dcs; sleep 5"
+    # FA: the gamma table BB10 had on this phone; its last six bytes are the brightest red, green and blue. F7: use it
+    $gamma = "echo 'w fa 01 5a 44 66 b7 a8 a5 a1 be 98 be cc b9 9c ab 8d b8 c3 b1 {0}' > $dcs; echo 'w f7 03 00' > $dcs; sleep 5"
+    $commands = @(
+        "uptime; ls -l $dcs; input keyevent KEYCODE_WAKEUP; am start -a android.settings.SETTINGS; sleep 3",
+        "for w in 'f0 5a 5a' 'f1 5a 5a' 'fc 5a 5a'; do echo `"w `$w`" > $dcs; done; sleep 1",
+        ($duty -f '5a'), ($duty -f 'a2'), ($duty -f '02'),
+        ($gamma -f '00 30 00 2a 00 36'), ($gamma -f '00 7f 00 75 00 8c'),
+        'dmesg | grep -i -e "dcs:" -e "dsi:" -e q20_fb | tail -60')
+    $say = @{ 3 = 'A: man hinh phai TOI con mot nua'; 4 = 'B: man hinh phai RAT TOI'; 5 = 'C: man hinh SANG lai'
+        6 = 'D: man hinh phai TOI di (cach thu hai)'; 7 = 'E: man hinh SANG lai nhu cu' }
+}
 if ($Photo) {
     $commands = @(
         "echo grab $Photo > /proc/q20_cam; head -60 /proc/q20_cam",
@@ -129,7 +146,7 @@ try {
     $n = 0
     foreach ($c in $commands) {
         $n++
-        Write-Host "[$n/$($commands.Count)] $c"
+        if ($say[$n]) { Write-Host ">>> $($say[$n])" -ForegroundColor Yellow } else { Write-Host "[$n/$($commands.Count)] $c" }
         # the quotes keep the echo of the command itself from looking like the end mark
         $sp.Write("$c; echo Q10'_END_'$n`n")
         $seconds = $(if ($c -match 'base64') { 180 } else { 30 })
