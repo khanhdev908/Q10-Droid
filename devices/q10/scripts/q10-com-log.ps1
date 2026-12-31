@@ -3,10 +3,13 @@
 #
 # Windows PowerShell: collects the sound state of a Q10 booted with devices/q10/boot/usb.json over
 # its USB serial port (a root shell) into a text file.  It only reads on the phone.  With -Camera it
-# powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers.
+# powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers.  With
+# -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
+# the bytes as they came in q10-rear.uyvy).
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera)
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
 if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
@@ -38,12 +41,21 @@ if ($Camera) {
         'sleep 2; echo start isp > /proc/q20_cam; cat /proc/q20_cam | head -70',
         'dmesg | grep -i -e "q20: cam" -e qup_i2c -e i2c-4 | tail -150')
 }
+if ($Photo) {
+    $commands = @(
+        "echo grab $Photo > /proc/q20_cam; head -60 /proc/q20_cam",
+        'dmesg | grep -i -e "q20: cam" -e qup_i2c -e i2c-4 | tail -100',
+        'md5sum /proc/q20_cam_frame',
+        "echo Q10'_B64_'; base64 /proc/q20_cam_frame")
+}
 $sp = New-Object System.IO.Ports.SerialPort $Port, 115200, 'None', 8, 'One'
 $sp.DtrEnable = $true
 $sp.RtsEnable = $true
 $sp.ReadTimeout = 500
+$sp.ReadBufferSize = 1048576
 $sp.WriteTimeout = 5000
 $text = New-Object System.Text.StringBuilder
+$picture = ''
 try {
     $sp.Open()
     $sp.Write("`n")
@@ -54,14 +66,20 @@ try {
         Write-Host "[$n/$($commands.Count)] $c"
         # the quotes keep the echo of the command itself from looking like the end mark
         $sp.Write("$c; echo Q10'_END_'$n`n")
-        $part = ''
-        $limit = (Get-Date).AddSeconds(30)
-        while ((Get-Date) -lt $limit -and -not $part.Contains("Q10_END_$n")) {
-            Start-Sleep -Milliseconds 100
-            $part += $sp.ReadExisting()
+        $seconds = $(if ($c -match 'base64') { 180 } else { 30 })
+        $got = New-Object System.Text.StringBuilder
+        $limit = (Get-Date).AddSeconds($seconds)
+        $tail = ''
+        while ((Get-Date) -lt $limit -and -not $tail.Contains("Q10_END_$n")) {
+            Start-Sleep -Milliseconds 50
+            $new = $sp.ReadExisting()
+            [void]$got.Append($new)
+            $tail += $new
+            if ($tail.Length -gt 200) { $tail = $tail.Substring($tail.Length - 200) }
         }
-        if (-not $part.Contains("Q10_END_$n")) { $part += "`n(het 30 giay, chua xong)`n" }
-        [void]$text.AppendLine($part)
+        $part = $got.ToString()
+        if (-not $tail.Contains("Q10_END_$n")) { $part += "`n(het $seconds giay, chua xong)`n" }
+        if ($c -match 'base64') { $picture = $part } else { [void]$text.AppendLine($part) }
     }
 } catch {
     Write-Host "Loi cong ${Port}: $($_.Exception.Message)"
@@ -71,3 +89,54 @@ try {
 if ($text.Length -eq 0) { exit 1 }
 [System.IO.File]::WriteAllText($Out, $text.ToString())
 Write-Host "Da ghi $Out ($($text.Length) ky tu)"
+if (-not $Photo) { exit 0 }
+
+$from = $picture.LastIndexOf('Q10_B64_')
+$to = $picture.LastIndexOf('Q10_END_')
+$raw = New-Object byte[] 0
+if ($from -ge 0 -and $to -gt $from + 8) {
+    try { $raw = [Convert]::FromBase64String($picture.Substring($from + 8, $to - $from - 8)) } catch { Write-Host 'Du lieu anh bi loi tren duong truyen.' }
+}
+if ($raw.Length -ne 1024 * 768 * 2) {
+    Write-Host "Khong co anh ($($raw.Length) byte). Gui file $Out de xem loi."
+    exit 1
+}
+$sum = [BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash($raw)).Replace('-', '').ToLower()
+if (-not $text.ToString().Contains($sum)) { Write-Host 'Canh bao: anh khong khop ma kiem tra, co the bi loi vai diem.' }
+$base = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Out)), "q10-$Photo")
+[System.IO.File]::WriteAllBytes("$base.uyvy", $raw)
+# U Y V Y, two pixels in four bytes, to a 24-bit BMP (rows from the bottom up)
+Add-Type -TypeDefinition @'
+public static class Q10Picture {
+    static byte Clip(double v) { return (byte)(v < 0 ? 0 : v > 255 ? 255 : v); }
+    static void Put32(byte[] b, int at, int v) { for (int i = 0; i < 4; i++) b[at + i] = (byte)(v >> (8 * i)); }
+    public static byte[] Bmp(byte[] s, int w, int h) {
+        byte[] o = new byte[54 + w * h * 3];
+        o[0] = 66; o[1] = 77;
+        Put32(o, 2, o.Length); Put32(o, 10, 54); Put32(o, 14, 40); Put32(o, 18, w); Put32(o, 22, h);
+        o[26] = 1; o[28] = 24;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int p = (y * w + (x & ~1)) * 2, q = 54 + ((h - 1 - y) * w + x) * 3;
+                double u = s[p] - 128, v = s[p + 2] - 128, l = s[p + 1 + 2 * (x & 1)];
+                o[q] = Clip(l + 1.772 * u);
+                o[q + 1] = Clip(l - 0.344 * u - 0.714 * v);
+                o[q + 2] = Clip(l + 1.402 * v);
+            }
+        return o;
+    }
+}
+'@
+$bmp = [Q10Picture]::Bmp($raw, 1024, 768)
+try {
+    Add-Type -AssemblyName System.Drawing
+    $ms = New-Object System.IO.MemoryStream (, $bmp)
+    $img = [System.Drawing.Image]::FromStream($ms)
+    $img.Save("$base.png", [System.Drawing.Imaging.ImageFormat]::Png)
+    $img.Dispose()
+    Write-Host "Da ghi $base.png"
+    Invoke-Item "$base.png"
+} catch {
+    [System.IO.File]::WriteAllBytes("$base.bmp", $bmp)
+    Write-Host "Da ghi $base.bmp"
+}

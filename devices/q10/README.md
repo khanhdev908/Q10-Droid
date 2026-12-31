@@ -2,8 +2,8 @@
 <!-- Copyright The bb2droid Authors -->
 # BlackBerry Q10 (SQN100-3)
 
-Our own port on top of bb2droid (meowingwhitey): the BB10-side profile, kernel patches 0105-0116 (AMOLED takeover in
-DSI video mode, buffer flips, maXTouch, key scanner restart, SLIMbus interrupts, charger plug, camera processor probe) and the boot script. The Android device tree is the one in
+Our own port on top of bb2droid (meowingwhitey): the BB10-side profile, kernel patches 0105-0117 (AMOLED takeover in
+DSI video mode, buffer flips, maXTouch, key scanner restart, SLIMbus interrupts, charger plug, camera processor probe, one preview picture) and the boot script. The Android device tree is the one in
 `devices/classic/android`.
 
 ## Build and boot from the microSD card (host: WSL, repository root)
@@ -35,4 +35,4 @@ phone, BB10 running, and the `vendor.img` the card was made from:
 `python3 devices/q10/scripts/q10-wifi-card.py <vendor.img>`.
 
 For a root shell on the USB port (a COM port in Windows) make the bundle with `devices/q10/boot/usb.json`: the same as
-`default.json` plus that port, `dev` images only. `devices/q10/scripts/q10-com-log.ps1` collects the sound state over it.
+`default.json` plus that port, `dev` images only. `devices/q10/scripts/q10-com-log.ps1` collects the sound state over it; with `-Photo rear` or `-Photo front` it takes one 1024x768 picture (`q20_cam=q10`) and writes a PNG.
