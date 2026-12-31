@@ -10,12 +10,13 @@
 # IPv6, then makes them smaller (1400 bytes, until Wi-Fi reconnects or a reboot; -Mtu writes nothing else) and tries again.  With
 # -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
 # the bytes as they came in q10-rear.uyvy).  -Dim sends brightness commands to the AMOLED (what BB10 sends when its slider moves; a reboot clears
-# them) and says on the PC what the screen should do: watch the phone while it runs.
+# them) and says on the PC what the screen should do: watch the phone while it runs.  -Boot shows which kernel and boot
+# words are running, the GPU clock, and moves the brightness three times the way Android does (then puts it back).
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Boot | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [switch]$Boot, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Boot) { 'q10-boot.txt' } elseif ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -112,6 +113,19 @@ if ($Dim) {
         'dmesg | grep -i -e "dcs:" -e "dsi:" -e q20_fb | tail -60')
     $say = @{ 3 = 'A: man hinh phai TOI con mot nua'; 4 = 'B: man hinh phai RAT TOI'; 5 = 'C: man hinh SANG lai'
         6 = 'D: man hinh phai TOI di (cach thu hai)'; 7 = 'E: man hinh SANG lai nhu cu' }
+}
+if ($Boot) {
+    $led = '/sys/class/leds/lcd-backlight/brightness'
+    $commands = @(
+        'cat /proc/version; uptime',
+        'cat /proc/cmdline',
+        'head -12 /proc/q20_gpu; cat /sys/class/kgsl/kgsl-3d0/gpuclk /sys/class/kgsl/kgsl-3d0/max_gpuclk',
+        'dmesg | grep -e "gpu: rate" -e "gpu: core" -e "gpu: register" -e "q20: bl" -e "unknown.*q20" -e "ignored" | tail -40',
+        "ls -lZ /sys/class/leds/ $led; cat $led; settings get system screen_brightness",
+        'getprop | grep -i light; ls -l /vendor/lib/hw/lights*; logcat -d | grep -i -e "lights" -e "backlight" | tail -20',
+        "input keyevent KEYCODE_WAKEUP; old=`$(cat $led); for b in 20 255 60; do echo `$b > $led; sleep 4; done; echo `$old > $led; echo was `$old",
+        'dmesg | grep -e "q20: bl" -e "dsi:" | tail -20')
+    $say = @{ 7 = 'Nhin man hinh Q10: RAT TOI 4 giay, SANG NHAT 4 giay, TOI VUA 4 giay' }
 }
 if ($Photo) {
     $commands = @(
