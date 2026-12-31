@@ -1,13 +1,17 @@
 #!/bin/bash
-# Q10 handoff v3: the kernel pets the TrustZone watchdog (no reset/hang after a few minutes).
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
+# Q10 handoff v4: pushes the loader and the boot bundle, then hands off
+# with the TrustZone watchdog state, so the kernel pets it (no reset/hang after a few minutes).
+# Run from the repository root on the host:  bash devices/q10/scripts/q10-handoff.sh
 # The watchdog state must be exported right after a stock pet (tzbuf check MATCH), so the
 # steps that need it run in one go just after that pet.
 set -e
 
 SSH="$HOME/q10ssh"
 STAGE="bb10/loader/loader-stage.sh"
-LOADER_CKSUM="413084485:143420"
-BUNDLE_CKSUM="643117238:5709656"
+LOADER=bb10/loader/out/handoff-loader
+BUNDLE=bb10/loader/out/work/bundle/boot.bundle
 PMEM="0xbfefb000"
 PARK="0xbff7b000"
 D=/var/rootdata/bb2droid
@@ -15,6 +19,21 @@ T=/var/tzwdt-state
 P=/var/physmem-read
 BIDE=tzwdt-state.txt
 TZ="bide:$BIDE"
+
+ck() { cksum "$1" | awk '{print $1":"$2}'; }
+[ -f "$LOADER" ] || { echo "Chưa có $LOADER: chạy DEVICE=q10 bb10/loader/build.sh"; exit 1; }
+[ -f "$BUNDLE" ] || { echo "Chưa có $BUNDLE: chạy make-boot-bundle.sh (xem devices/q10/README.md)"; exit 1; }
+LOADER_CKSUM=$(ck "$LOADER"); BUNDLE_CKSUM=$(ck "$BUNDLE")
+echo "loader $LOADER_CKSUM  bundle $BUNDLE_CKSUM"
+
+echo "=== Push loader + bundle ==="
+$SSH "mkdir -p $D"
+cat "$LOADER" | $SSH "cat > $D/handoff-loader.up && chmod 644 $D/handoff-loader.up"
+if [ "$($SSH "cksum $D/payload.blob 2>/dev/null" | awk '{print $1":"$2}')" != "$BUNDLE_CKSUM" ]; then
+  cat "$BUNDLE" | $SSH "cat > $D/payload.blob"
+fi
+[ "$($SSH "cksum $D/handoff-loader.up" | awk '{print $1":"$2}')" = "$LOADER_CKSUM" ] || { echo "push loader lỗi"; exit 1; }
+[ "$($SSH "cksum $D/payload.blob" | awk '{print $1":"$2}')" = "$BUNDLE_CKSUM" ] || { echo "push bundle lỗi"; exit 1; }
 
 echo "=== Reserve pmem ==="
 $SSH '/var/pmem-object reserve bb2droid_trace 80000'

@@ -106,7 +106,9 @@ fi
 # space. Pass that figure into the container so the scripts can check it.
 RAW_DIR="$HOME/Library/Containers/com.docker.docker/Data/vms/0/data"
 [ -d "$RAW_DIR" ] || RAW_DIR=/
-HOST_FREE_GIB="$(df -g "$RAW_DIR" 2>/dev/null | awk 'NR==2{print $4}')"
+HOST_FREE_GIB="$(df -g "$RAW_DIR" 2>/dev/null | awk 'NR==2{print $4}' || true)"
+# GNU df (Linux, WSL) has no -g: ask for GiB blocks and drop the unit.
+[ -n "$HOST_FREE_GIB" ] || HOST_FREE_GIB="$(df -BG "$RAW_DIR" 2>/dev/null | awk 'NR==2{sub(/G$/,"",$4); print $4}' || true)"
 
 args=(
   --rm
