@@ -4,14 +4,15 @@
 # Windows PowerShell: collects the sound state of a Q10 booted with devices/q10/boot/usb.json over
 # its USB serial port (a root shell) into a text file.  It only reads on the phone.  With -Camera it
 # powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers, then what the Android side
-# has logged about the cameras.  With
+# has logged about the cameras.  With -Net it looks at why apps have no Internet over Wi-Fi: clock, addresses, routes, DNS,
+# a few test connections, once as root and once with the rights of an app.  With
 # -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
 # the bytes as they came in q10-rear.uyvy).
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -45,6 +46,26 @@ if ($Camera) {
         'logcat -d -b main,system | grep -i camera | tail -300',
         'logcat -d -b crash | tail -80',
         'dumpsys media.camera | head -60')
+}
+if ($Net) {
+    $app = 'su 10150,10150,3003'
+    $commands = @(
+        'date; uptime; getprop persist.sys.timezone; getprop ro.build.date',
+        'ip addr show wlan0; ip rule; ip route show table all | grep -v local',
+        'gw=$(ip route show table all | grep "default via" | head -1 | sed "s/.*via //;s/ .*//"); echo "gw=$gw"; ping -c 3 -W 3 $gw',
+        'ping -c 3 -W 3 8.8.8.8; ping -c 2 -W 3 www.google.com',
+        'curl -sS -m 12 -o /dev/null -w "http root %{http_code} %{time_total}\n" http://connectivitycheck.gstatic.com/generate_204',
+        'curl -sS -m 12 -o /dev/null -w "https root %{http_code} %{time_total}\n" https://www.google.com/',
+        "$app curl -sS -m 12 -o /dev/null -w 'http app %{http_code}\n' http://connectivitycheck.gstatic.com/generate_204",
+        "$app curl -sS -m 12 -o /dev/null -w 'https app %{http_code}\n' https://www.google.com/",
+        'dumpsys connectivity | grep -i -e "NetworkAgentInfo" -e "Active default" -e validat -e dns | cut -c1-600 | head -20',
+        'dumpsys dnsresolver 2>/dev/null | head -60',
+        'iptables -L -n -v | head -120',
+        'cat /proc/sys/kernel/random/entropy_avail; settings get global private_dns_mode; settings get global http_proxy; settings get global airplane_mode_on',
+        'cmd package list packages | grep -i -e webview -e jelly -e browser; dumpsys webviewupdate | head -20',
+        'logcat -d -b crash | tail -80',
+        'logcat -d -b main,system | grep -i -e NetworkMonitor -e netd -e resolv -e chromium -e jelly -e cr_ -e webview | tail -200',
+        'dmesg | grep -i -e dhd -e wlan -e avc | tail -80')
 }
 if ($Photo) {
     $commands = @(
