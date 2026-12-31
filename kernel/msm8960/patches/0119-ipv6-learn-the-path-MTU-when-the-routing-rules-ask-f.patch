@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 20:26:53 +0000
+Subject: [PATCH] ipv6: learn the path MTU when the routing rules ask for "iif
+ lo"
+
+A Packet Too Big message was looked up with rt6_lookup(), which leaves
+the input interface empty. All rules netd makes for the phone's own
+packets say "iif lo", so the lookup ended in the unreachable rule, the
+message was dropped and the sender kept its packet size. On a line whose
+IPv6 path is smaller than 1500 bytes (PPPoE: 1492) every full-sized
+packet was lost: small requests worked, a browser's TLS hello did not.
+
+Look the route up as ip6_route_output() does, with the loopback interface
+as the input interface.
+
+Seen on a Q10: 457 Packet Too Big messages received, no route with an
+MTU, uploads over IPv6 failed; with the interface's IPv6 MTU set to 1400
+by hand they worked.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ net/ipv6/route.c | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/net/ipv6/route.c b/net/ipv6/route.c
+index 6d20a7b0..e57d8e33 100644
+--- a/net/ipv6/route.c
++++ b/net/ipv6/route.c
+@@ -1763,10 +1763,27 @@ static void rt6_do_pmtu_disc(const struct in6_addr *daddr, const struct in6_addr
+ {
+ 	struct rt6_info *rt, *nrt;
+ 	int allfrag = 0;
++	/* rt6_lookup() leaves the input interface empty.  Android's rules for
++	 * its own packets all say "iif lo", so that lookup ended in the
++	 * unreachable rule and no path MTU was ever learned.
++	 */
++	struct flowi6 fl6 = {
++		.flowi6_iif = LOOPBACK_IFINDEX,
++		.flowi6_oif = ifindex,
++		.daddr = *daddr,
++	};
++	int flags = 0;
++
++	if (saddr) {
++		fl6.saddr = *saddr;
++		flags |= RT6_LOOKUP_F_HAS_SADDR;
++	}
+ again:
+-	rt = rt6_lookup(net, daddr, saddr, ifindex, 0);
+-	if (!rt)
++	rt = (struct rt6_info *) ip6_route_lookup(net, &fl6, flags);
++	if (rt->dst.error) {
++		dst_release(&rt->dst);
+ 		return;
++	}
+ 
+ 	if (rt6_check_expired(rt)) {
+ 		ip6_del_rt(rt);
+-- 
+2.43.0
+
