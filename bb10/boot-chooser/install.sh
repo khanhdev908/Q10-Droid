@@ -58,7 +58,8 @@ rsum() { "$RSSH" "cksum < $1" < /dev/null | awk '{print $1 ":" $2}'; }
 if [ -f "$H/out/sha256-file.sha256" ]; then
 	[ "$(awk '{print $1; exit}' "$H/out/sha256-file.sha256")" = "$(shasum -a 256 "$H/out/sha256-file" | awk '{print $1}')" ] || die "the sha256 of sha256-file differs from out/sha256-file.sha256"
 fi
-for s in boot-chooser.sh start.sh device-install.sh; do /bin/ksh -n "$H/$s" || die "syntax error in $s"; done
+KSH=$(command -v ksh || command -v mksh || echo sh)	# Linux often has no ksh; every sh can check the syntax
+for s in boot-chooser.sh start.sh device-install.sh; do "$KSH" -n "$H/$s" || die "syntax error in $s"; done
 
 # the tool builds: all four must exist before anything is sent to the phone
 for t in $TOOLS; do
