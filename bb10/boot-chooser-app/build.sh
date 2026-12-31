@@ -64,8 +64,8 @@ docker run --rm --network none --entrypoint /bin/sh -v "$work:/build" \
     cd /build
     arm-linux-gnueabi-ld.bfd -pie --no-undefined --hash-style=both --build-id=none \
         -z relro -z now -z noexecstack -z max-page-size=4096 --dynamic-linker=/usr/lib/ldqnx.so.2 \
-        -Map boot-chooser-app.map -o stage/boot-chooser-app bb2droid-start.o bb2droid-start-libc.o main.o ui.o gfx.o chan.o font_data.o /sdk/libc.so.3'
-chmod 755 "$work/stage/boot-chooser-app"
+        -Map boot-chooser-app.map -o stage/boot-chooser-app bb2droid-start.o bb2droid-start-libc.o main.o ui.o gfx.o chan.o font_data.o /sdk/libc.so.3
+    chmod 755 stage/boot-chooser-app' # in the container: on Linux the file is its root's
 # Nothing from the BB10 SDK may be inside the output: the link map must name only objects built here
 # and, from the SDK, the shared library the executable refers to.
 python3 -I "$root/bb10/common/check-no-sdk-code.py" "$work/boot-chooser-app.map" /sdk "$qnx/armle-v7/lib"
