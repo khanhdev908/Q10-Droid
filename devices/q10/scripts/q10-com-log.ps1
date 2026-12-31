@@ -5,14 +5,15 @@
 # its USB serial port (a root shell) into a text file.  It only reads on the phone.  With -Camera it
 # powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers, then what the Android side
 # has logged about the cameras.  With -Net it looks at why apps have no Internet over Wi-Fi: clock, addresses, routes, DNS,
-# a few test connections, once as root and once with the rights of an app.  With
+# a few test connections, once as root and once with the rights of an app.  With -Web it
+# opens a few pages in the phone's browser and keeps what Chromium logs and a picture of the screen (q10-web-1.png ...).  With
 # -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
 # the bytes as they came in q10-rear.uyvy).
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -67,12 +68,37 @@ if ($Net) {
         'logcat -d -b main,system | grep -i -e NetworkMonitor -e netd -e resolv -e chromium -e jelly -e cr_ -e webview | tail -200',
         'dmesg | grep -i -e dhd -e wlan -e avc | tail -80')
 }
+if ($Web) {
+    $commands = @(
+        'date; dumpsys window | grep -i -e mCurrentFocus -e mDreamingLockscreen; getprop | grep -i -e heapsize -e low_ram -e webview; cat /proc/meminfo | head -8',
+        'curl -4 -sS -m 12 -o /dev/null -w "v4 %{http_code} %{remote_ip}\n" https://www.google.com/; curl -6 -sS -m 12 -o /dev/null -w "v6 %{http_code} %{remote_ip}\n" https://www.google.com/',
+        'for v in 4 6; do head -c 20000 /dev/zero | curl -$v -sS -m 12 --data-binary @- -o /dev/null -w "upload v$v %{http_code} %{size_upload}\n" https://www.google.com/; done',
+        'input keyevent KEYCODE_WAKEUP; am force-stop org.lineageos.jelly; ls /data/data/org.lineageos.jelly')
+    $page = 0
+    foreach ($url in 'http://example.com/', 'https://example.com/', 'https://www.google.com/', 'https://vnexpress.net/') {
+        $page++
+        $commands += "log -t Q10WEB 'page $page'; am start -a android.intent.action.VIEW -d $url -p org.lineageos.jelly; sleep 12"
+        $commands += "logcat -d -b main,system,crash | sed -n '/Q10WEB.*page $page/,`$p' | grep -v -i resolv | grep -i -e Q10WEB -e chromium -e cr_ -e jelly -e webview -e DEBUG -e FATAL | cut -c1-400 | tail -60"
+        $commands += "screencap -p /data/local/tmp/q10-web.png; echo Q10'_B64_'; base64 /data/local/tmp/q10-web.png; rm /data/local/tmp/q10-web.png"
+    }
+}
 if ($Photo) {
     $commands = @(
         "echo grab $Photo > /proc/q20_cam; head -60 /proc/q20_cam",
         'dmesg | grep -i -e "q20: cam" -e qup_i2c -e i2c-4 | tail -100',
         'md5sum /proc/q20_cam_frame',
         "echo Q10'_B64_'; base64 /proc/q20_cam_frame")
+}
+$shot = 0
+function Save-Shot($part, $number) {
+    $from = $part.LastIndexOf('Q10_B64_')
+    $to = $part.LastIndexOf('Q10_END_')
+    if ($from -lt 0 -or $to -le $from) { Write-Host 'Khong co anh man hinh.'; return }
+    $file = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($Out)), "q10-web-$number.png")
+    try {
+        [System.IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($part.Substring($from + 8, $to - $from - 8)))
+        Write-Host "Da ghi $file"
+    } catch { Write-Host 'Anh man hinh bi loi tren duong truyen.' }
 }
 $sp = New-Object System.IO.Ports.SerialPort $Port, 115200, 'None', 8, 'One'
 $sp.DtrEnable = $true
@@ -105,7 +131,8 @@ try {
         }
         $part = $got.ToString()
         if (-not $tail.Contains("Q10_END_$n")) { $part += "`n(het $seconds giay, chua xong)`n" }
-        if ($c -match 'base64') { $picture = $part } else { [void]$text.AppendLine($part) }
+        if ($c -match 'screencap') { $shot++; Save-Shot $part $shot; [void]$text.AppendLine("(screen picture $shot)") }
+        elseif ($c -match 'base64') { $picture = $part } else { [void]$text.AppendLine($part) }
     }
 } catch {
     Write-Host "Loi cong ${Port}: $($_.Exception.Message)"
