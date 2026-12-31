@@ -36,7 +36,9 @@ phone, BB10 running, and the `vendor.img` the card was made from:
 
 The cameras (kernel patch 0118, `q20_cam=q10`, in `usb.json` and `development.json`): our own camera module,
 `devices/classic/android/device/camera-q10`, is not part of the images yet. On a card that has the Wi-Fi files, same
-conditions: `bash devices/q10/scripts/q10-camera.sh <vendor.img>` builds it in the Docker volumes and puts it on the card.
+conditions: `bash devices/q10/scripts/q10-camera.sh <vendor.img>` builds it in the Docker volumes and puts it on the card. A change to
+its small files only (`camera_files()` in `q10-wifi-card.py`) needs no build: `python3 devices/q10/scripts/q10-wifi-card.py
+<vendor.img> --camera devices/q10/scripts/out/camera.q10.so`.
 Everything, pictures included, is the processor's 1024x768 preview for now; no flash, no video recording tested.
 
 For a root shell on the USB port (a COM port in Windows) make the bundle with `devices/q10/boot/usb.json`: the same as

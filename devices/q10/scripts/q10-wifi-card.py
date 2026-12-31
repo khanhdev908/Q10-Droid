@@ -83,7 +83,8 @@ def camera_files(module):
         die('%s không phải thư viện 32-bit' % module)
     return [('/lib/hw/camera.q20.so', module, 'vendor_hal_file'),
             ('/etc/init/init.q10.camera.rc', os.path.join(CAMERA, 'init.q10.camera.rc'), 'vendor_configs_file'),
-            ('/etc/permissions/q10-camera.xml', os.path.join(CAMERA, 'q10-camera.xml'), 'vendor_configs_file')]
+            ('/etc/permissions/q10-camera.xml', os.path.join(CAMERA, 'q10-camera.xml'), 'vendor_configs_file'),
+            ('/etc/media_profiles_V1_0.xml', os.path.join(CAMERA, 'media_profiles_V1_0.xml'), 'vendor_configs_file')]
 
 
 def patch(image, target, listing):
