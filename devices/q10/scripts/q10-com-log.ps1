@@ -6,14 +6,15 @@
 # powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers, then what the Android side
 # has logged about the cameras.  With -Net it looks at why apps have no Internet over Wi-Fi: clock, addresses, routes, DNS,
 # a few test connections, once as root and once with the rights of an app.  With -Web it
-# opens a few pages in the phone's browser and keeps what Chromium logs and a picture of the screen (q10-web-1.png ...).  With
+# opens a few pages in the phone's browser and keeps what Chromium logs and a picture of the screen (q10-web-1.png ...).  -Mtu sends big packets over
+# IPv6, then makes them smaller (1400 bytes, until Wi-Fi reconnects or a reboot; -Mtu writes nothing else) and tries again.  With
 # -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
 # the bytes as they came in q10-rear.uyvy).
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -81,6 +82,19 @@ if ($Web) {
         $commands += "logcat -d -b main,system,crash | sed -n '/Q10WEB.*page $page/,`$p' | grep -v -i resolv | grep -i -e Q10WEB -e chromium -e cr_ -e jelly -e webview -e DEBUG -e FATAL | cut -c1-400 | tail -60"
         $commands += "screencap -p /data/local/tmp/q10-web.png; echo Q10'_B64_'; base64 /data/local/tmp/q10-web.png; rm /data/local/tmp/q10-web.png"
     }
+}
+if ($Mtu) {
+    $try = 'head -c 20000 /dev/zero | curl -6 -sS -m 15 --data-binary @- -o /dev/null -w "upload v6 %{http_code} %{time_total}\n" https://www.google.com/'
+    $count = 'grep -e PktTooBig -e Icmp6InErrors -e InNoRoutes /proc/net/snmp6; ip -6 route show table all | grep -i mtu'
+    $commands = @(
+        'date; cat /proc/sys/net/ipv6/conf/wlan0/mtu /sys/class/net/wlan0/mtu; cat /proc/sys/net/ipv6/conf/wlan0/accept_ra',
+        $count,
+        'for n in 1200 1352 1412 1432 1444 1452; do echo "size $((n + 48))"; ping6 -c 2 -W 2 -M do -s $n www.google.com 2>&1 | tail -n +2 | head -4; done',
+        $try,
+        $count,
+        'echo 1400 > /proc/sys/net/ipv6/conf/wlan0/mtu; cat /proc/sys/net/ipv6/conf/wlan0/mtu',
+        $try,
+        $count)
 }
 if ($Photo) {
     $commands = @(
