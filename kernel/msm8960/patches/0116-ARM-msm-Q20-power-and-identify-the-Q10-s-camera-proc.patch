@@ -13,11 +13,11 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
 Signed-off-by: Claude <noreply@anthropic.com>
 ---
- arch/arm/mach-msm/board-q20-camera.c | 423 ++++++++++++++++++++++++++-
- 1 file changed, 416 insertions(+), 7 deletions(-)
+ arch/arm/mach-msm/board-q20-camera.c | 425 ++++++++++++++++++++++++++-
+ 1 file changed, 418 insertions(+), 7 deletions(-)
 
 diff --git a/arch/arm/mach-msm/board-q20-camera.c b/arch/arm/mach-msm/board-q20-camera.c
-index 6070207a..d55f053c 100644
+index 6070207a..345be91e 100644
 --- a/arch/arm/mach-msm/board-q20-camera.c
 +++ b/arch/arm/mach-msm/board-q20-camera.c
 @@ -116,6 +116,9 @@
@@ -98,7 +98,7 @@ index 6070207a..d55f053c 100644
  	return 0;
  }
  early_param("q20_cam", q20_cam_setup);
-@@ -1411,6 +1423,388 @@ static noinline struct i2c_adapter * __init q20_cam_bus_up(void)
+@@ -1411,6 +1423,387 @@ static noinline struct i2c_adapter * __init q20_cam_bus_up(void)
  	return adap;
  }
  
@@ -438,8 +438,7 @@ index 6070207a..d55f053c 100644
 +	if (!q10_isp_judge(verdict + 9, sizeof(verdict) - 9))
 +		goto refused;
 +	atomic_set(&q10_isp_edges, 0);
-+	rc = q20_tlmm_init();
-+	irq = rc ? rc : gpio_to_irq(Q10_ISP_INT);
++	irq = gpio_to_irq(Q10_ISP_INT);
 +	rc = irq < 0 ? irq : request_irq(irq, q10_isp_irq, IRQF_TRIGGER_RISING, "q10-isp", &q10_isp_wq);
 +	if (rc) {
 +		snprintf(verdict, sizeof(verdict), "refused: no interrupt for TLMM %u (%d)", Q10_ISP_INT, rc);
@@ -487,7 +486,7 @@ index 6070207a..d55f053c 100644
  /* ======================================================================== */
  /* Suspend, reboot, panic                                                   */
  /* ======================================================================== */
-@@ -1453,6 +1847,12 @@ static struct notifier_block q20_cam_reboot_nb = {
+@@ -1453,6 +1846,12 @@ static struct notifier_block q20_cam_reboot_nb = {
  
  static int q20_cam_panic_event(struct notifier_block *nb, unsigned long ev, void *p)
  {
@@ -500,7 +499,7 @@ index 6070207a..d55f053c 100644
  	if (q20_cam_pw.powered) {
  		q20_cam_emergency();
  		pr_emerg("q20: cam: panic during a probe: resets low, MCLK off, TLMM 22 low; the rails are left to the restart\n");
-@@ -1572,7 +1972,13 @@ static ssize_t q20_cam_proc_write(struct file *file, const char __user *ubuf,
+@@ -1572,7 +1971,13 @@ static ssize_t q20_cam_proc_write(struct file *file, const char __user *ubuf,
  	buf[n] = 0;
  	cmd = strim(buf);
  	mutex_lock(&q20_cam_lock);
@@ -515,18 +514,21 @@ index 6070207a..d55f053c 100644
  		rc = q20_cam_probe(Q20_CAM_REAR);
  	} else if (!strcmp(cmd, "probe front")) {
  		rc = q20_cam_probe(Q20_CAM_FRONT);
-@@ -1632,7 +2038,9 @@ static int __init q20_cam_init(void)
+@@ -1632,7 +2037,12 @@ static int __init q20_cam_init(void)
  	q20_cam_adap = q20_cam_bus_up();
  	pr_info("q20: cam: bus: %s\n", q20_cam_bus_state);
  	if (q20_cam_adap) {
 -		for (i = 0; i < ARRAY_SIZE(q20_cam_addrs); i++)
++		i = q20_cam_q10 ? q20_tlmm_init() : 0;	/* the interrupt of TLMM 76 */
++		if (i)
++			pr_err("q20: cam: no GPIO chip (%d)\n", i);
 +		if (q20_cam_q10 && !i2c_new_dummy(q20_cam_adap, Q10_ISP_ADDR))
 +			pr_warn("q20: cam: 0x1f on i2c-4 is busy\n");
 +		for (i = 0; i < ARRAY_SIZE(q20_cam_addrs) && !q20_cam_q10; i++)
  			if (!i2c_new_dummy(q20_cam_adap, q20_cam_addrs[i]))
  				pr_warn("q20: cam: 0x%02x on i2c-4 is busy\n", q20_cam_addrs[i]);
  		register_pm_notifier(&q20_cam_pm_nb);
-@@ -1640,7 +2048,8 @@ static int __init q20_cam_init(void)
+@@ -1640,7 +2050,8 @@ static int __init q20_cam_init(void)
  		atomic_notifier_chain_register(&panic_notifier_list, &q20_cam_panic_nb);
  		q20_cam_ready = true;
  		snprintf(q20_cam_state, sizeof(q20_cam_state),
