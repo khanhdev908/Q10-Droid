@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 31 Dec 2026 21:01:42 +0000
-Subject: [PATCH] ARM: msm: q10: brightness of the AMOLED (q20_bl=q10)
+Subject: [PATCH 121/121] ARM: msm: q10: brightness of the AMOLED (q20_bl=q10)
 
 The Q10 has no backlight chip: q20_bl=on found none and Android's slider
 did nothing.  q20_bl=q10 registers the same lcd-backlight LED and tells
