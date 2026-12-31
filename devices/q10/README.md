@@ -29,3 +29,7 @@ bash devices/q10/scripts/q10-handoff.sh
 ```
 
 Write the new system and vendor images to the card before step 5. Keep the Q10's screen lit until the handoff.
+
+Only the Wi-Fi and Bluetooth files missing on a card that already works? No Android build needed. With the card in the
+phone, BB10 running, and the `vendor.img` the card was made from:
+`python3 devices/q10/scripts/q10-wifi-card.py <vendor.img>`.
