@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Copyright The bb2droid Authors
+
+  BlackBerry Q10: the features of the two cameras of camera.q10. Installed as /vendor/etc/permissions/q10-camera.xml.
+  No flash: camera.q10 does not drive it.
+-->
+<permissions>
+    <feature name="android.hardware.camera" />
+    <feature name="android.hardware.camera.any" />
+    <feature name="android.hardware.camera.autofocus" />
+    <feature name="android.hardware.camera.front" />
+</permissions>

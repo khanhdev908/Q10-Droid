@@ -34,5 +34,10 @@ Only the Wi-Fi and Bluetooth files missing on a card that already works? No Andr
 phone, BB10 running, and the `vendor.img` the card was made from:
 `python3 devices/q10/scripts/q10-wifi-card.py <vendor.img>`.
 
+The cameras (kernel patch 0118, `q20_cam=q10`, in `usb.json` and `development.json`): our own camera module,
+`devices/classic/android/device/camera-q10`, is not part of the images yet. On a card that has the Wi-Fi files, same
+conditions: `bash devices/q10/scripts/q10-camera.sh <vendor.img>` builds it in the Docker volumes and puts it on the card.
+Everything, pictures included, is the processor's 1024x768 preview for now; no flash, no video recording tested.
+
 For a root shell on the USB port (a COM port in Windows) make the bundle with `devices/q10/boot/usb.json`: the same as
 `default.json` plus that port, `dev` images only. `devices/q10/scripts/q10-com-log.ps1` collects the sound state over it; with `-Photo rear` or `-Photo front` it takes one 1024x768 picture (`q20_cam=q10`) and writes a PNG.

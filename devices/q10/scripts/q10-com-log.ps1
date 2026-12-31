@@ -3,7 +3,8 @@
 #
 # Windows PowerShell: collects the sound state of a Q10 booted with devices/q10/boot/usb.json over
 # its USB serial port (a root shell) into a text file.  It only reads on the phone.  With -Camera it
-# powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers.  With
+# powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers, then what the Android side
+# has logged about the cameras.  With
 # -Photo rear or -Photo front it takes one picture and writes it next to the log (q10-rear.png, and
 # the bytes as they came in q10-rear.uyvy).
 #
@@ -39,7 +40,11 @@ if ($Camera) {
         'cat /proc/q20_cam',
         'echo probe isp > /proc/q20_cam; cat /proc/q20_cam | head -60',
         'sleep 2; echo start isp > /proc/q20_cam; cat /proc/q20_cam | head -70',
-        'dmesg | grep -i -e "q20: cam" -e qup_i2c -e i2c-4 | tail -150')
+        'dmesg | grep -i -e "q20: cam" -e qup_i2c -e i2c-4 | tail -150',
+        'ls -lZ /dev/video* /vendor/lib/hw/camera*; getprop init.svc.vendor.camera-provider-2-4',
+        'logcat -d -b main,system | grep -i camera | tail -300',
+        'logcat -d -b crash | tail -80',
+        'dumpsys media.camera | head -60')
 }
 if ($Photo) {
     $commands = @(
