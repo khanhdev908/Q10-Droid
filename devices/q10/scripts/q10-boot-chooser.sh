@@ -48,7 +48,9 @@ remove)
 esac
 
 echo "== 1/5 Kiểm tra Q10 (chỉ đọc)"
-phone '[ -f /var/rootdata/install.sh ] && [ -x /proc/boot/pathtrust ] && [ -d /var/addons ]' || die "không thấy AutoRoot trên Q10 (/var/rootdata/install.sh, /var/addons)"
+for f in /var/rootdata/install.sh /proc/boot/pathtrust; do
+	phone "[ -f $f ]" || die "không thấy $f của AutoRoot trên Q10. Chưa thay đổi gì"
+done
 [ "$(phone 'dd if=/dev/emmc/sd0 bs=512 count=1 2>/dev/null' | dd bs=1 skip=440 count=4 2>/dev/null | tr -d '\0')" = A02Q ] ||
 	die "thẻ trong máy không có nhãn A02Q của bb2droid (hoặc chưa cắm thẻ). Chưa thay đổi gì, gửi dòng này cho Claude"
 phone 'grep -q addons /var/rootdata/install.sh' ||
@@ -99,6 +101,8 @@ build bb10/boot-chooser/build.sh
 build bb10/boot-chooser-app/build.sh
 
 echo "== 4/5 Cài Boot Chooser"
+# AutoRoot only makes the add-on folder with its first add-on
+phone '[ -d /var/addons ] || { mkdir /var/addons && chown 0:0 /var/addons && chmod 755 /var/addons; }' || die "không tạo được /var/addons"
 # The folder that tzwdt-state writes to must be safe from other processes: the chooser refuses it otherwise.
 phone 'chmod +t /var/rootdata && mkdir -p /var/rootdata/bb2droid && chown 0:0 /var/rootdata/bb2droid && chmod 755 /var/rootdata/bb2droid' ||
 	die "không đặt được quyền của /var/rootdata"
