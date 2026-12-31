@@ -90,7 +90,8 @@ def patch(image, target):
             shutil.copyfile(source, plain)
             with open(context, 'wb') as out:
                 out.write(b'u:object_r:%s:s0\0' % label.encode())
-            commands += ['write %s %s' % (plain, path), 'sif %s mode 0100644' % path, 'sif %s uid 0' % path,
+            # debugfs before 1.46 takes the target of write as a bare name in its current folder.
+            commands += ['cd ' + parent, 'write %s %s' % (plain, os.path.basename(path)), 'sif %s mode 0100644' % path, 'sif %s uid 0' % path,
                          'sif %s gid 0' % path, 'ea_set -f %s %s security.selinux' % (context, path)]
             log = debugfs(target, *commands, write=True)
             back = os.path.join(tmp, 'b%d' % n)
