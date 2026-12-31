@@ -119,7 +119,7 @@ if ($Boot) {
     $commands = @(
         'cat /proc/version; uptime',
         'cat /proc/cmdline',
-        'head -12 /proc/q20_gpu; cat /sys/class/kgsl/kgsl-3d0/gpuclk /sys/class/kgsl/kgsl-3d0/max_gpuclk',
+        'head -150 /proc/q20_gpu; cat /sys/class/kgsl/kgsl-3d0/gpuclk /sys/class/kgsl/kgsl-3d0/max_gpuclk',
         'dmesg | grep -e "gpu: rate" -e "gpu: core" -e "gpu: register" -e "q20: bl" -e "unknown.*q20" -e "ignored" | tail -40',
         "ls -lZ /sys/class/leds/ $led; cat $led; settings get system screen_brightness",
         'getprop | grep -i light; ls -l /vendor/lib/hw/lights*; logcat -d | grep -i -e "lights" -e "backlight" | tail -20',
