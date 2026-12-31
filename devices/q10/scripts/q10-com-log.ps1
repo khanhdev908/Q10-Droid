@@ -12,11 +12,13 @@
 # the bytes as they came in q10-rear.uyvy).  -Dim sends brightness commands to the AMOLED (what BB10 sends when its slider moves; a reboot clears
 # them) and says on the PC what the screen should do: watch the phone while it runs.  -Boot shows which kernel and boot
 # words are running, the GPU clock, and moves the brightness three times the way Android does (then puts it back).
+# -Gpu switches PLL2 on and moves the running GPU from 192 to 266 MHz until the next reboot, only from the exact state the
+# kernel leaves (patch 0120), and measures the clock; if the measurement is wrong it goes back.
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Boot | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [switch]$Boot, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Boot | -Gpu | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [switch]$Boot, [switch]$Gpu, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Boot) { 'q10-boot.txt' } elseif ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Gpu) { 'q10-gpu.txt' } elseif ($Boot) { 'q10-boot.txt' } elseif ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -126,6 +128,17 @@ if ($Boot) {
         "input keyevent KEYCODE_WAKEUP; old=`$(cat $led); for b in 20 255 60; do echo `$b > $led; sleep 4; done; echo `$old > $led; echo was `$old",
         'dmesg | grep -e "q20: bl" -e "dsi:" | tail -20')
     $say = @{ 7 = 'Nhin man hinh Q10: RAT TOI 4 giay, SANG NHAT 4 giay, TOI VUA 4 giay' }
+}
+if ($Gpu) {
+    $commands = @(
+        'uptime; g() { devmem 0x04000$1 4; }; w() { devmem 0x04000$1 4 $2; }; hz() { echo gfx3d > /proc/q20_clk; grep "^clk gfx3d " /proc/q20_clk; }',
+        'pll() { for r in 31c 320 324 328 32c 330 334; do echo "$r $(g $r)"; done; }; pll; echo "NS $(g 08c) CC $(g 080)"; hz',
+        'ok=0; [ $(($(g 08c))) = $((0x380010)) ] && [ $(($(g 080))) = $((0x80ff0505)) ] && ok=1; echo state=$ok',
+        '[ $ok = 1 ] && { w 31c 2; sleep 0.1; w 31c 6; sleep 0.1; echo "locking $(g 31c) $(g 334)"; w 31c 7; sleep 0.1; pll; }',
+        '[ $ok = 1 ] && { w 08c 0x7b4011; w 088 0x1c; w 080 0x80ff05a5; w 08c 0x3b4011; w 080 0x80ff0da5; sleep 0.1; }; echo "NS $(g 08c) CC $(g 080) halt $(g 1c8)"; m=$(hz); echo "$m"',
+        'v=$(echo "$m" | sed "s/ *Hz.*//;s/.* //"); [ "$v" -gt 255000000 ] 2>/dev/null && [ "$v" -lt 275000000 ] && echo GPU_266_OK || { [ $ok = 1 ] && w 080 0x80ff05a5; echo GPU_BACK; hz; }',
+        'for i in 1 2 3 4 5 6; do input swipe 360 600 360 200 200; input swipe 360 200 360 600 200; done; hz; g 334; dmesg | tail -30')
+    $say = @{ 7 = 'Nhin man hinh Q10 xem co vo hinh hay treo khong' }
 }
 if ($Photo) {
     $commands = @(
