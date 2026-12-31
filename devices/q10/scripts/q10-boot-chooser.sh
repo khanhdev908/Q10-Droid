@@ -51,8 +51,6 @@ for f in /var/rootdata/install.sh /proc/boot/pathtrust; do
 done
 [ "$(phone 'dd if=/dev/emmc/sd0 bs=512 count=1 2>/dev/null' | dd bs=1 skip=440 count=4 2>/dev/null | tr -d '\0')" = A02Q ] ||
 	die "thẻ trong máy không có nhãn A02Q của bb2droid (hoặc chưa cắm thẻ). Chưa thay đổi gì, gửi dòng này cho Claude"
-phone 'grep -q addons /var/rootdata/install.sh' ||
-	echo "  LƯU Ý: chuỗi khởi động của AutoRoot không nhắc tới /var/addons, có thể Boot Chooser không tự chạy lại sau khi reboot"
 [ -f "$BUNDLE" ] || die "chưa có $BUNDLE: chạy make-boot-bundle.sh (devices/q10/README.md)"
 grep -aq 'q20_fb=q10' "$BUNDLE" || die "$BUNDLE không phải gói của Q10"
 if grep -aq 'androidboot.q20.usb=acm' "$BUNDLE"; then
