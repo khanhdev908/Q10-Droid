@@ -20,8 +20,6 @@ cd "$(dirname "$0")/../../.."
 export DEVICE=q10 BB2DROID_SSH=${BB2DROID_SSH:-$HOME/q10ssh} BB2DROID_MARKER_KEY=$PWD/local/q10-marker.key
 BUNDLE=$PWD/bb10/loader/out/work/bundle/boot.bundle
 BC=/var/addons/bb2droid/data/boot-chooser.sh
-FONTS=$PWD/local/dejavu
-FONT_URL=https://downloads.sourceforge.net/project/dejavu/dejavu/2.33/dejavu-fonts-ttf-2.33.tar.bz2
 
 die() { echo "LỖI: $*" >&2; exit 1; }
 phone() { "$BB2DROID_SSH" "$1" < /dev/null; }
@@ -61,24 +59,10 @@ if grep -aq 'androidboot.q20.usb=acm' "$BUNDLE"; then
 	echo "  Gói này có cổng COM (root qua USB, không mật khẩu): đừng cắm Q10 vào PC lạ khi đang ở Android"
 fi
 
-echo "== 2/5 Chuẩn bị font và thư viện cho app"
-for tool in shasum unzip curl python3; do command -v $tool > /dev/null || die "thiếu lệnh $tool"; done
-if [ ! -f "$FONTS/DejaVuSans.ttf" ] || [ ! -f "$FONTS/DejaVuSans-Bold.ttf" ]; then
-	mkdir -p "$FONTS"
-	curl -fsSL "$FONT_URL" -o "$FONTS/dejavu-2.33.tar.bz2" || die "không tải được font DejaVu 2.33"
-	python3 -I - "$FONTS/dejavu-2.33.tar.bz2" "$FONTS" bb10/boot-chooser-app/dejavu-2.33.sha256 <<'PY'
-import hashlib, os, sys, tarfile
-sums = dict(reversed(line.split()) for line in open(sys.argv[3]) if line.strip() and line[0] != '#')
-with tarfile.open(sys.argv[1]) as archive:
-    for name, want in sums.items():
-        data = archive.extractfile('dejavu-fonts-ttf-2.33/ttf/' + name).read()
-        if hashlib.sha256(data).hexdigest() != want:
-            sys.exit('LỖI: font %s tải về không đúng sha256' % name)
-        with open(os.path.join(sys.argv[2], name), 'wb') as out:
-            out.write(data)
-PY
-fi
-python3 -I -c 'from PIL import ImageFont' 2> /dev/null || die "thiếu Pillow, cài bằng: sudo apt install -y python3-pil"
+echo "== 2/5 Kiểm tra thư viện cho app"
+for tool in shasum unzip gzip python3; do command -v $tool > /dev/null || die "thiếu lệnh $tool"; done
+# the font bitmaps come ready made: Ubuntu 20.04's Pillow is too old for make-font.py
+export BB2DROID_FONT_DATA=$PWD/bb10/boot-chooser-app/font_data.c.gz
 # the SDK headers of screen and bps are in the same sysroot unless they were put somewhere else
 if [ -z "${BB2DROID_BB10_SDK_INCLUDE:-}" ] && [ ! -d local/bb10-sdk-include ]; then
 	export BB2DROID_BB10_SDK_INCLUDE=$PWD/local/bb10-sysroot/usr/include
