@@ -2,10 +2,12 @@
 # Copyright The bb2droid Authors
 #
 # Windows PowerShell: collects the sound state of a Q10 booted with devices/q10/boot/usb.json over
-# its USB serial port (a root shell) into a text file.  It only reads on the phone.
+# its USB serial port (a root shell) into a text file.  It only reads on the phone.  With -Camera it
+# powers the camera processor twice for a moment (q20_cam=q10) and reads what it answers.
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Out file.txt]
-param([string]$Port = '', [string]$Out = "$env:USERPROFILE\q10-audio.txt")
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera)
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -28,6 +30,14 @@ $commands = @(
     'tinymix 2>/dev/null | grep -i -e slim -e rx -e lineout -e spk -e amp',
     'dmesg | grep -i -e audio -e slim -e tabla -e wcd -e q6 -e snd -e asoc -e adsp',
     'logcat -d -b all | grep -i -e audio_hw -e audioflinger -e audio_route -e msm8960 -e mixer | tail -200')
+if ($Camera) {
+    $commands = @(
+        'uptime; cat /proc/cmdline',
+        'cat /proc/q20_cam',
+        'echo probe isp > /proc/q20_cam; cat /proc/q20_cam | head -60',
+        'sleep 2; echo start isp > /proc/q20_cam; cat /proc/q20_cam | head -70',
+        'dmesg | grep -i -e "q20: cam" -e qup_i2c -e i2c-4 | tail -150')
+}
 $sp = New-Object System.IO.Ports.SerialPort $Port, 115200, 'None', 8, 'One'
 $sp.DtrEnable = $true
 $sp.RtsEnable = $true
