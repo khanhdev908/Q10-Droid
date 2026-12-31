@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 06:07:24 +0000
+Subject: [PATCH 113/115] ARM: msm: Q20: restart the key scanner on request
+ (Q10)
+
+The Q10's scanner often sees no key in the state BB10 leaves it in.
+q20_kbd_restart=1 switches it off and on once before the first poll, with
+the wake-keys-only scan off; "restart" in the mode file does it at run time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ arch/arm/mach-msm/board-q20-input.c | 56 +++++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index 2f7467d8..0e6ea37f 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -362,6 +362,8 @@ static int q20_in_attn_irq(const char *who, int gpio, int slot)
+ #define Q20_KEYP_SCAN_READ	0x01
+ #define Q20_KEYP_TEST		0x14A
+ #define Q20_KEYP_RECENT		0x14B
++#define Q20_KEYP_WAKE		0x2A4	/* bit 0: scan the wake keys only */
++#define Q20_KEYP_WAKE_ONLY	0x01
+ #define Q20_PM_IRQ_BLK_SEL	0x1C0
+ #define Q20_PM_IRQ_RT_STATUS	0x1C3
+ 
+@@ -663,6 +665,49 @@ static int q20_kbd_wr(u16 addr, u8 val)
+ 	return rc;
+ }
+ 
++/*
++ * q20_kbd_restart=1: the Q10's scanner often sees no key in the state BB10
++ * leaves it in.  Leave the wake-keys-only scan and switch the scanner off and
++ * on once before the first poll; every other bit stays as found.  Not done
++ * when the scanner was found off.  "restart" written to the mode file does
++ * the same at run time.  Called with q20_kbd_lock held or before the poll
++ * starts.
++ */
++static bool q20_kbd_restart_boot;
++
++static int __init q20_kbd_restart_setup(char *p)
++{
++	return p ? strtobool(p, &q20_kbd_restart_boot) : -EINVAL;
++}
++early_param("q20_kbd_restart", q20_kbd_restart_setup);
++
++static int q20_kbd_restart(void)
++{
++	u8 ctrl, wake, now = 0;
++	int rc, on;
++
++	rc = q20_kbd_rd(Q20_KEYP_CTRL, &ctrl, 1);
++	if (!rc)
++		rc = q20_kbd_rd(Q20_KEYP_WAKE, &wake, 1);
++	if (rc)
++		return rc;
++	if (!(ctrl & Q20_KEYP_CTRL_EN))
++		return -ENODEV;
++	if (wake & Q20_KEYP_WAKE_ONLY)
++		rc = q20_kbd_wr(Q20_KEYP_WAKE, wake & ~Q20_KEYP_WAKE_ONLY);
++	if (!rc)
++		rc = q20_kbd_wr(Q20_KEYP_CTRL, ctrl & ~Q20_KEYP_CTRL_EN);
++	msleep(5);
++	/* the scanner is switched on again whatever failed above */
++	on = q20_kbd_wr(Q20_KEYP_CTRL, ctrl);
++	msleep(20);
++	q20_kbd_rd(Q20_KEYP_CTRL, &now, 1);
++	pr_info("q20: kbd: scanner restarted: KEYP_CTRL 0x%02x -> 0x%02x, wake 0x%02x, rc %d/%d\n",
++		ctrl, now, wake, rc, on);
++	q20_kbd_have_last = false;
++	return rc ? rc : on;
++}
++
+ /*
+  * One read of the recent-scan rows.  With sync, the protocol of
+  * pmic8xxx-keypad.c: set the read-state bit, wait two 32 kHz clocks, read,
+@@ -1110,6 +1155,12 @@ static ssize_t q20_kbd_mode_store(struct device *dev,
+ {
+ 	int i;
+ 
++	if (sysfs_streq(buf, "restart")) {
++		mutex_lock(&q20_kbd_lock);
++		i = q20_kbd_mode == Q20_KBD_OFF ? -EINVAL : q20_kbd_restart();
++		mutex_unlock(&q20_kbd_lock);
++		return i ? i : count;
++	}
+ 	for (i = 0; i < ARRAY_SIZE(q20_kbd_mode_names); i++)
+ 		if (sysfs_streq(buf, q20_kbd_mode_names[i]))
+ 			break;
+@@ -1445,6 +1496,11 @@ static void __init q20_kbd_init(void)
+ 		q20_kbd_send_end ? "end" : "", q20_kbd_send_power ?
+ 		(q20_kbd_send_end ? ",power" : "power") :
+ 		(q20_kbd_send_end ? "" : "none"));
++	if (q20_kbd_restart_boot) {
++		rc = q20_kbd_restart();
++		if (rc)
++			pr_err("q20: kbd: scanner not restarted (%d)\n", rc);
++	}
+ 	queue_delayed_work(q20_in_wq, &q20_kbd_work, 0);
+ 	return;
+ fail:
+-- 
+2.43.0
+
