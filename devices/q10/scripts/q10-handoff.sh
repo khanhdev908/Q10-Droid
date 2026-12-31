@@ -77,6 +77,12 @@ stage() {  # stage <step> [args]: run, fail the script unless rc=0
   echo "$out" | grep -q "step end name=.* rc=0 " || { echo "!!! bước '$1' không qua: gửi output trên cho Claude"; return 1; }
 }
 
+if grep -aq 'androidboot.q20.usb=acm' "$BUNDLE"; then
+  echo ""
+  echo ">>> Gói này có cổng COM: cắm cáp USB nối Q10 với PC NGAY BÂY GIỜ và để nguyên tới khi vào Android."
+  echo ">>> Cổng COM không lên nếu lúc handoff chưa cắm cáp."
+fi
+
 for attempt in 1 2 3; do
   echo ""
   echo "=== Lần $attempt: chờ BB10 pet watchdog (tối đa 8 phút) — CHẠM MÀN Q10 THƯỜNG XUYÊN ==="
