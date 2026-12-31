@@ -140,7 +140,7 @@ def main():
 
     if not os.path.isfile(TOOL):
         print('== Build sha256-file')
-        if subprocess.run([os.path.join(ROOT, 'bb10', 'boot-chooser', 'build.sh')]).returncode:
+        if subprocess.run(['bash', os.path.join(ROOT, 'bb10', 'boot-chooser', 'build.sh')]).returncode:
             die('build sha256-file lỗi')
     print('== Kiểm tra thẻ trong Q10')
     if b'QNX' not in phone('uname -s'):
