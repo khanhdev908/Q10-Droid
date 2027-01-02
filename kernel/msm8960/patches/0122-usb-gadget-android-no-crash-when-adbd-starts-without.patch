@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 22:30:44 +0000
+Subject: [PATCH] usb: gadget: android: no crash when adbd starts without "adb"
+ on USB
+
+The two FunctionFS callbacks lock ffs_function.android_dev, which is only
+set while "ffs" is in the gadget's function list. adbd opens FunctionFS
+whenever /dev/usb-ffs/adb/ep0 exists. With wireless debugging switched on
+while the gadget only offers the ACM shell (androidboot.q20.usb=acm) the
+pointer is NULL, the lock oopses, and panic_on_oops restarts the phone.
+
+Fall back to the registered gadget device. The callbacks then always take
+the same mutex, also when the list loses "ffs" before adbd closes its
+files, and config->enabled still decides if the gadget is touched.
+
+Reported on a Q10: every switch to wireless debugging restarts it. The
+cause was read from the source, not from a log; compiled only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ drivers/usb/gadget/android.c | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/usb/gadget/android.c b/drivers/usb/gadget/android.c
+index 8cb6dc73..472ca2e2 100644
+--- a/drivers/usb/gadget/android.c
++++ b/drivers/usb/gadget/android.c
+@@ -483,12 +483,31 @@ static struct android_usb_function ffs_function = {
+ 	.attributes	= ffs_function_attributes,
+ };
+ 
+-static int functionfs_ready_callback(struct ffs_data *ffs)
++/*
++ * ffs_function.android_dev is set only while "ffs" is in the function list.
++ * adbd opens FunctionFS without asking for that (wireless debugging, or an
++ * ACM-only gadget), so take the registered device then: its mutex guards the
++ * fields below either way, and config->enabled says if the gadget is concerned.
++ */
++static struct android_dev *ffs_android_dev(void)
+ {
+ 	struct android_dev *dev = ffs_function.android_dev;
++
++	if (!dev && !list_empty(&android_dev_list))
++		dev = list_first_entry(&android_dev_list, struct android_dev,
++				       list_item);
++	return dev;
++}
++
++static int functionfs_ready_callback(struct ffs_data *ffs)
++{
++	struct android_dev *dev = ffs_android_dev();
+ 	struct functionfs_config *config = ffs_function.config;
+ 	int ret = 0;
+ 
++	if (!dev)
++		return -ENODEV;
++
+ 	mutex_lock(&dev->mutex);
+ 
+ 	ret = functionfs_bind(ffs, dev->cdev);
+@@ -508,7 +527,7 @@ err:
+ 
+ static void functionfs_closed_callback(struct ffs_data *ffs)
+ {
+-	struct android_dev *dev = ffs_function.android_dev;
++	struct android_dev *dev = ffs_android_dev();
+ 	struct functionfs_config *config = ffs_function.config;
+ 
+ 	mutex_lock(&dev->mutex);
+-- 
+2.43.0
+

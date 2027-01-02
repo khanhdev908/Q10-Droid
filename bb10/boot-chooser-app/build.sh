@@ -19,6 +19,8 @@
 #   BB2DROID_NDK_BIN              Android NDK r23c LLVM bin folder                      local/android-ndk-r23c/toolchains/llvm/prebuilt/<host>/bin
 #   BB2DROID_BB10_SDK_INCLUDE             BB10 SDK headers for screen and bps                   local/bb10-sdk-include
 #   BB2DROID_FONT_DIR             DejaVuSans.ttf, DejaVuSans-Bold.ttf of DejaVu 2.33    local/dejavu
+#   BB2DROID_FONT_DATA            optional: font_data.c.gz of this folder (what make-font.py writes from those two fonts), used
+#                                 instead of them, for a host without them or with a Pillow older than 8.0
 #   BB2DROID_BB10_IMAGE   Docker image with arm-linux-gnueabi-ld.bfd            bb2droid-bb10-build
 #   BB2DROID_APP_DATE              time stamp of the entries in the BAR                  2026-12-07 (fixed, so the build is reproducible)
 # Output (not committed): out/boot-chooser.bar, out/boot-chooser.bar.sha256, out/boot-chooser-app.info (dname, Package-Id).
@@ -36,14 +38,19 @@ fonts=${BB2DROID_FONT_DIR:-$root/local/dejavu}
 work=$src/out/work
 PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
 for path in "$qnx/usr/include/dlfcn.h" "$qnx/armle-v7/lib/libc.so.3" "$ndk/clang" \
-    "$bbinc/screen/screen.h" "$bbinc/bps/navigator.h" "$fonts/DejaVuSans.ttf" "$fonts/DejaVuSans-Bold.ttf"; do
+    "$bbinc/screen/screen.h" "$bbinc/bps/navigator.h" \
+    ${BB2DROID_FONT_DATA:-"$fonts/DejaVuSans.ttf" "$fonts/DejaVuSans-Bold.ttf"}; do
     [[ -e $path ]] || { echo "missing: $path" >&2; exit 1; }
 done
 qnx=$(cd "$qnx" && pwd); ndk=$(cd "$ndk" && pwd)
 rm -rf "$work/stage"
 mkdir -p "$work/stage" "$src/out"
 
-python3 -I "$src/make-font.py" "$fonts" "$work/font_data.c"
+if [[ -n ${BB2DROID_FONT_DATA:-} ]]; then
+    gzip -dc "$BB2DROID_FONT_DATA" > "$work/font_data.c"
+else
+    python3 -I "$src/make-font.py" "$fonts" "$work/font_data.c"
+fi
 for unit in main ui gfx chan font_data; do
     if [[ $unit == font_data ]]; then file=$work/font_data.c; else file=$src/$unit.c; fi
     "$ndk/clang" -x c --target=armv7-none-linux-gnueabi -march=armv7-a -marm -mfloat-abi=softfp \
@@ -57,8 +64,8 @@ docker run --rm --network none --entrypoint /bin/sh -v "$work:/build" \
     cd /build
     arm-linux-gnueabi-ld.bfd -pie --no-undefined --hash-style=both --build-id=none \
         -z relro -z now -z noexecstack -z max-page-size=4096 --dynamic-linker=/usr/lib/ldqnx.so.2 \
-        -Map boot-chooser-app.map -o stage/boot-chooser-app bb2droid-start.o bb2droid-start-libc.o main.o ui.o gfx.o chan.o font_data.o /sdk/libc.so.3'
-chmod 755 "$work/stage/boot-chooser-app"
+        -Map boot-chooser-app.map -o stage/boot-chooser-app bb2droid-start.o bb2droid-start-libc.o main.o ui.o gfx.o chan.o font_data.o /sdk/libc.so.3
+    chmod 755 stage/boot-chooser-app' # in the container: on Linux the file is its root's
 # Nothing from the BB10 SDK may be inside the output: the link map must name only objects built here
 # and, from the SDK, the shared library the executable refers to.
 python3 -I "$root/bb10/common/check-no-sdk-code.py" "$work/boot-chooser-app.map" /sdk "$qnx/armle-v7/lib"

@@ -1,0 +1,92 @@
+From e03f7cee8f7fd03cef614536c46036883cd1015b Mon Sep 17 00:00:00 2001
+From: Tony <noreply@example.invalid>
+Date: Fri, 11 Dec 2026 21:07:37 +0000
+Subject: [PATCH] ARM: msm: Q20: PMIC register read/write from sysfs (Q10
+ AMOLED supply bring-up)
+
+/sys/devices/platform/q20-fb/ssbi takes "r 0c0" and "w 0c0 ce".
+
+Signed-off-by: Tony <noreply@example.invalid>
+---
+ arch/arm/mach-msm/board-q20-display.c | 51 +++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index ca7aa054..a3576eaf 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -193,6 +193,7 @@
+ #include <mach/irqs.h>
+ #include <mach/q20_gpu.h>
+ #include <mach/q20_screenoff.h>
++#include <linux/msm_ssbi.h>
+ #include "board-q20-display-panel.h"
+ #include "board-q20-display-logo.h"
+ 
+@@ -3082,6 +3083,55 @@ static ssize_t q20_fb_dcs_store(struct device *dev, struct device_attribute *att
+ }
+ static DEVICE_ATTR(dcs, S_IWUSR, NULL, q20_fb_dcs_store);
+ 
++/*
++ * PMIC register access from the shell (SSBI bus of board-q20-tft.c), to find
++ * which supply the Q10 AMOLED needs:  echo "r 0c0" > ssbi   |   echo "w 0c0 ce" > ssbi
++ * Reads land in dmesg ("ssbi: 0c0 = ce").  Registers are 9-bit hex (0..1ff).
++ */
++static ssize_t q20_fb_ssbi_store(struct device *dev, struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct device *bus;
++	char line[64], *p, *a, *b;
++	unsigned long reg, val = 0;
++	u8 v = 0;
++	int rc;
++
++	if (count >= sizeof(line))
++		return -EINVAL;
++	memcpy(line, buf, count);
++	line[count] = 0;
++	p = strim(line);
++	if ((*p != 'w' && *p != 'r') || p[1] != ' ')
++		return -EINVAL;
++	a = skip_spaces(p + 2);
++	b = strchr(a, ' ');
++	if (b)
++		*b++ = 0;
++	if (kstrtoul(a, 16, &reg) || reg > 0x1ff)
++		return -EINVAL;
++	if (*p == 'w' && (!b || kstrtoul(skip_spaces(b), 16, &val) || val > 0xff))
++		return -EINVAL;
++	bus = bus_find_device_by_name(&platform_bus_type, NULL, "msm_ssbi.0");
++	if (!bus)
++		return -ENODEV;
++	if (!bus->driver || !dev_get_drvdata(bus)) {
++		put_device(bus);
++		return -ENODEV;
++	}
++	if (*p == 'r') {
++		rc = msm_ssbi_read(bus, reg, &v, 1);
++		pr_info("ssbi: %03lx = %02x (rc %d)\n", reg, v, rc);
++	} else {
++		v = val;
++		rc = msm_ssbi_write(bus, reg, &v, 1);
++		pr_info("ssbi: %03lx <- %02x (rc %d)\n", reg, v, rc);
++	}
++	put_device(bus);
++	return rc ? rc : count;
++}
++static DEVICE_ATTR(ssbi, S_IWUSR, NULL, q20_fb_ssbi_store);
++
+ static DEVICE_ATTR(cmd, S_IWUSR, NULL, q20_fb_cmd_store);
+ static DEVICE_ATTR(stats, S_IRUGO, q20_fb_stats_show, NULL);
+ 
+@@ -3195,6 +3245,7 @@ static int __init q20_fb_init(void)
+ 	if (device_create_file(&q->pdev->dev, &dev_attr_cmd) ||
+ 	    device_create_file(&q->pdev->dev, &dev_attr_stats) ||
+ 	    device_create_file(&q->pdev->dev, &dev_attr_dcs) ||
++	    device_create_file(&q->pdev->dev, &dev_attr_ssbi) ||
+ 	    device_create_file(&q->pdev->dev, &dev_attr_flip_hist))
+ 		pr_err("sysfs files missing\n");
+ 
+-- 
+2.43.0
+

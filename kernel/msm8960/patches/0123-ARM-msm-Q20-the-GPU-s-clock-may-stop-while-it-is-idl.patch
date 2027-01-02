@@ -1,0 +1,184 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 2 Jan 2027 16:43:47 +0000
+Subject: [PATCH] ARM: msm: Q20: the GPU's clock may stop while it is idle
+ (q20_gpu_gate=)
+
+kgsl disables core_clk after each batch of work, but the clock had no
+disable operation: gfx3d_clk ran at its full rate from the first open of
+the GPU until the phone was switched off.
+
+With q20_gpu_gate=on (or 1 in /sys/module/board_q20_gpu/parameters/gate)
+the disable operation clears the branch bit and waits for the halt bit.
+Root, PLL, rate, bus clocks and power stay as they are. /proc/q20_gpu
+counts the stops and the time stopped. Off by default: another port
+reports a GPU hang with its clock stopped while the screen was off and
+the multimedia fabric lowered at the same time, so this is tried by hand
+first.
+
+Compiled, and the two clock operations tested on a computer; not run on a
+phone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ arch/arm/mach-msm/board-q20-gpu.c | 79 +++++++++++++++++++++++++++++--
+ 1 file changed, 75 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/mach-msm/board-q20-gpu.c b/arch/arm/mach-msm/board-q20-gpu.c
+index bd92cd57..02558cba 100644
+--- a/arch/arm/mach-msm/board-q20-gpu.c
++++ b/arch/arm/mach-msm/board-q20-gpu.c
+@@ -87,8 +87,9 @@
+  * kgsl (drivers/gpu/msm, CONFIG_MSM_KGSL):
+  *   clocks      core_clk, iface_clk, mem_iface_clk of this file.  Enabling one
+  *               checks the branch and switches it on again if it is off;
+- *               disabling does nothing, so the GPU is never clock gated and
+- *               "nap" and "sleep" are states of the driver only.  The rate
++ *               disabling does nothing, and "nap" and "sleep" are states of
++ *               the driver only, unless q20_gpu_gate=on: then disabling
++ *               core_clk stops the branch of gfx3d_clk.  The rate
+  *               is the one the core step programmed (128 MHz, or 192 or
+  *               266 MHz with q20_gpu_mhz=) whatever is asked for.
+  *   power       no "vdd" regulator: kgsl then leaves the rail alone.  The
+@@ -136,6 +137,8 @@
+ #include <linux/spinlock.h>
+ #include <linux/workqueue.h>
+ #include <linux/jiffies.h>
++#include <linux/math64.h>
++#include <linux/sched.h>
+ #include <linux/string.h>
+ #include <linux/slab.h>
+ #include <linux/uaccess.h>
+@@ -237,6 +240,13 @@
+ #define PLL_RESET_N		BIT(2)
+ #define PLL_ON			(PLL_OUTCTRL | PLL_BYPASSNL | PLL_RESET_N)
+ 
++/*
++ * q20_gpu_gate=on: gfx3d_clk stops while kgsl has nothing for the GPU.
++ * /sys/module/board_q20_gpu/parameters/gate (0 or 1) at run time.
++ */
++static bool q20_gpu_gate;
++module_param_named(gate, q20_gpu_gate, bool, 0644);
++
+ static unsigned int q20_gpu_mhz_want = 128;		/* q20_gpu_mhz= */
+ static unsigned long q20_gpu_hz = Q20_GPU_HZ;		/* what the core step programs */
+ static u32 q20_gpu_md = MD_128, q20_gpu_ns_n = NS_N_128, q20_gpu_src = MM_SRC_PLL8;
+@@ -357,6 +367,10 @@ static struct q20_gpu_dev {
+ 
+ 	/* clock side (kgsl) */
+ 	unsigned int clk_en[3], clk_refix[3], clk_fail[3];
++	/* the gate: written with the clock's spinlock held, interrupts off */
++	bool gated;
++	unsigned int gates, gate_slow;
++	unsigned long long gated_at, gated_ns;	/* sched_clock() */
+ } q20gpu;
+ 
+ static volatile int q20_gpu_guard;	/* an external abort is expected */
+@@ -1173,8 +1187,8 @@ static inline void mm_w_raw(u32 v, u32 o) { writel_relaxed(v, MM(o)); mb(); }
+ 
+ /*
+  * Called with interrupts off.  The steps have brought everything up; these
+- * check, and repair what something switched off in between.  Nothing is
+- * ever switched off here.
++ * check, and repair what something switched off in between.  Only the
++ * branch of gfx3d_clk is ever switched off, and only with q20_gpu_gate=on.
+  */
+ static int q20_gpu_clk_core_enable(struct clk *c)
+ {
+@@ -1183,6 +1197,12 @@ static int q20_gpu_clk_core_enable(struct clk *c)
+ 	int i;
+ 
+ 	q->clk_en[Q20_CLK_CORE]++;
++	if (q->gated) {
++		q->gated = false;
++		q->gated_ns += sched_clock() - q->gated_at;
++		cc |= CC_BRANCH;
++		mm_w_raw(cc, MM_GFX3D_CC);
++	}
+ 	if ((cc & (CC_BRANCH | CC_ROOT)) != (CC_BRANCH | CC_ROOT)) {
+ 		q->clk_refix[Q20_CLK_CORE]++;
+ 		cc |= CC_ROOT;
+@@ -1199,6 +1219,30 @@ static int q20_gpu_clk_core_enable(struct clk *c)
+ 	return -EIO;
+ }
+ 
++/*
++ * kgsl calls this when the GPU is idle (nap after each batch of work, sleep
++ * after idle_timeout) and with the GPU interrupt off, as on every board of
++ * this SoC.  Only the branch stops: root, PLL, rate, bus clocks and power
++ * stay, so the GPU keeps its registers and GMEM.
++ */
++static void q20_gpu_clk_core_disable(struct clk *c)
++{
++	struct q20_gpu_dev *q = &q20gpu;
++	int i;
++
++	if (!ACCESS_ONCE(q20_gpu_gate))
++		return;
++	mm_w_raw(mm_r(MM_GFX3D_CC) & ~CC_BRANCH, MM_GFX3D_CC);
++	/* The enable side takes the halt bit for its answer: see it set first. */
++	for (i = 0; i < 50 && !(mm_r(MM_VEC_A) & HALT_A_GFX3D); i++)
++		udelay(1);
++	if (i == 50)
++		q->gate_slow++;
++	q->gated = true;
++	q->gated_at = sched_clock();
++	q->gates++;
++}
++
+ static int q20_gpu_clk_branch_enable(int idx, u32 en, u32 halt)
+ {
+ 	struct q20_gpu_dev *q = &q20gpu;
+@@ -1247,6 +1291,7 @@ static unsigned long q20_gpu_clk_get_rate(struct clk *c)
+ 
+ static struct clk_ops q20_gpu_core_clk_ops = {
+ 	.enable = q20_gpu_clk_core_enable,
++	.disable = q20_gpu_clk_core_disable,
+ 	.set_rate = q20_gpu_clk_set_rate,
+ 	.round_rate = q20_gpu_clk_round_rate,
+ 	.get_rate = q20_gpu_clk_get_rate,
+@@ -1602,6 +1647,25 @@ static int q20_gpu_proc_show(struct seq_file *m, void *v)
+ 		   q->clk_en[0], q->clk_en[1], q->clk_en[2],
+ 		   q->clk_refix[0], q->clk_refix[1], q->clk_refix[2],
+ 		   q->clk_fail[0], q->clk_fail[1], q->clk_fail[2]);
++#ifdef CONFIG_MSM_KGSL
++	{
++		unsigned long flags;
++		unsigned long long ns;
++		unsigned int gates, slow;
++		bool off;
++
++		spin_lock_irqsave(&q20_gfx3d_clk.lock, flags);
++		off = q->gated;
++		ns = q->gated_ns + (off ? sched_clock() - q->gated_at : 0);
++		gates = q->gates;
++		slow = q->gate_slow;
++		spin_unlock_irqrestore(&q20_gfx3d_clk.lock, flags);
++		seq_printf(m, "gate: %s, gfx3d_clk %s now, stopped %u times, %llu ms in all, uptime %llu ms, slow %u\n",
++			   q20_gpu_gate ? "on" : "off", off ? "stopped" : "running",
++			   gates, div_u64(ns, NSEC_PER_MSEC),
++			   div_u64(sched_clock(), NSEC_PER_MSEC), slow);
++	}
++#endif
+ 	if (q->have_found) {
+ 		seq_printf(m, "found:");
+ 		for (i = 0; i < Q20_GPU_NREGS; i++)
+@@ -1682,6 +1746,13 @@ static int __init q20_gpu_mhz_setup(char *p)
+ }
+ early_param("q20_gpu_mhz", q20_gpu_mhz_setup);
+ 
++static int __init q20_gpu_gate_setup(char *p)
++{
++	q20_gpu_gate = p && !strcmp(p, "on");
++	return 0;
++}
++early_param("q20_gpu_gate", q20_gpu_gate_setup);
++
+ /* board-q20-clkmeas.c takes the same switch for echo cpu. */
+ static int __init q20_gpu_rail_pmic_setup(char *p)
+ {
+-- 
+2.43.0
+

@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 06:07:24 +0000
+Subject: [PATCH 115/115] ARM: msm: Q20: poll the battery at once when the
+ charger plug changes
+
+The plug showed only with the next poll, up to 10 s later.  Look at
+USBIN_VALID alone every half second and do the full poll when it changed.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ arch/arm/mach-msm/board-q20-batt.c | 37 ++++++++++++++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-batt.c b/arch/arm/mach-msm/board-q20-batt.c
+index 9069168e..67c8d0aa 100644
+--- a/arch/arm/mach-msm/board-q20-batt.c
++++ b/arch/arm/mach-msm/board-q20-batt.c
+@@ -2122,6 +2122,9 @@ static void q20b_work_fn(struct work_struct *w);
+ static DECLARE_DELAYED_WORK(q20b_work, q20b_work_fn);
+ static void q20t_work_fn(struct work_struct *w);
+ static DECLARE_DELAYED_WORK(q20t_work, q20t_work_fn);
++static void q20b_plug_work_fn(struct work_struct *w);
++static DECLARE_DELAYED_WORK(q20b_plug_work, q20b_plug_work_fn);
++static int q20b_soon;		/* polls still to do 2 s apart */
+ 
+ static void q20b_work_fn(struct work_struct *w)
+ {
+@@ -2133,9 +2136,41 @@ static void q20b_work_fn(struct work_struct *w)
+ 	mutex_unlock(&q20b_lock);
+ 	if (q20b_psy_up)
+ 		q20b_report();
++	if (q20b_soon) {
++		q20b_soon--;
++		queue_delayed_work(q20b_wq, &q20b_work, 2 * HZ);
++		return;
++	}
+ 	queue_delayed_work(q20b_wq, &q20b_work, q20_so_s(Q20_SO_BATT, q20b_poll_s) * HZ);
+ }
+ 
++/*
++ * The full poll is too slow to show a charger plug.  With q20_batt=rt, look
++ * at USBIN_VALID alone every half second (every 2 s with the screen off) and
++ * poll at once when it changed, then twice more 2 s apart: the current and
++ * the charging state follow the plug by a moment.
++ */
++static void q20b_plug_work_fn(struct work_struct *w)
++{
++	static int last = -1;
++	u8 rt[ARRAY_SIZE(q20p_rt_blocks)];
++	int now = last;
++
++	mutex_lock(&q20b_lock);
++	if (!q20p_read_rt(rt))
++		now = !!(rt[0] & BIT(7));
++	mutex_unlock(&q20b_lock);
++	if (last >= 0 && now != last) {
++		pr_info("q20: batt: charger plug %s\n", now ? "in" : "out");
++		q20b_soon = 2;
++		cancel_delayed_work(&q20b_work);
++		queue_delayed_work(q20b_wq, &q20b_work, 0);
++	}
++	last = now;
++	queue_delayed_work(q20b_wq, &q20b_plug_work,
++			   q20_so_s(Q20_SO_BATT, 1) > 1 ? 2 * HZ : HZ / 2);
++}
++
+ static void q20t_work_fn(struct work_struct *w)
+ {
+ 	mutex_lock(&q20b_lock);
+@@ -2610,6 +2645,8 @@ static int __init q20b_init(void)
+ 		pr_err("q20: batt: no /proc/q20_batt\n");
+ 	if (q20b_on)
+ 		queue_delayed_work(q20b_wq, &q20b_work, q20b_poll_s * HZ);
++	if (q20b_on && q20b_rt && q20b_ssbi)
++		queue_delayed_work(q20b_wq, &q20b_plug_work, HZ);
+ 	if (q20t_mode != Q20T_OFF)
+ 		queue_delayed_work(q20b_wq, &q20t_work,
+ 				   msecs_to_jiffies(Q20T_PERIOD_MS));
+-- 
+2.43.0
+

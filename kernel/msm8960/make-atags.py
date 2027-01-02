@@ -416,6 +416,7 @@ SWITCH_OPTIONS = {
     'q20_kbl_secs': (('Q20_INPUT',), ()),
     'q20_gpu': (('Q20_GPU',), ('off',)),
     'q20_gpu_mhz': (('Q20_GPU',), ('128',)),
+    'q20_gpu_gate': (('Q20_GPU',), ('off',)),
     'q20_rail_pmic': (('Q20_GPU', 'Q20_CLK_MEASURE'), ('off',)),
     'q20_clkmeas': (('Q20_CLK_MEASURE',), ('off',)),
     'q20_mmfab': (('Q20_CLK_MEASURE',), ()),
@@ -571,10 +572,11 @@ def check(blob, opt):
         if w.startswith('q20_fb='):
             _v = w.split('=', 1)[1]
             _steps = ('snap', 'clk', 'smmu', 'smmu-ro', 'dsi', 'mdp', 'mdp-reset', 'bars', 'logo', 'frame', 'rddpm', 'id',
-                      'window', 'reset', 'panel-init', 'sleepout', 'dispon', 'fb', 'auto', 'noauto')
-            if (_v not in ('off', 'manual', 'takeover', 'reinit', 'takeover,bars', 'reinit,bars')
+                      'window', 'reset', 'panel-init', 'sleepout', 'dispon', 'fb', 'auto', 'noauto',
+                      'ulps-exit', 'te', 'hsclk', 'video', 'novideo')
+            if (_v not in ('off', 'manual', 'takeover', 'reinit', 'takeover,bars', 'reinit,bars', 'q10', 'q10,bars')
                     and not (_v and all(x in _steps for x in _v.split('+')))):
-                errs.append('q20_fb must be off, manual, takeover, reinit, takeover,bars, reinit,bars or step names '
+                errs.append('q20_fb must be off, manual, takeover, reinit, takeover,bars, reinit,bars, q10, q10,bars or step names '
                             'joined with +: %s' % w)
         # board-q20-gpu.c: off, probe, kgsl, manual, manual-kgsl, or step names joined with +.
         if w.startswith('q20_gpu='):
@@ -587,10 +589,10 @@ def check(blob, opt):
         # ro.zygote.disable_gl_preload) are not set.
         if w.startswith('androidboot.q20.gfx=') and w.split('=', 1)[1] not in ('sw', 'sw-ion', 'adreno'):
             errs.append('androidboot.q20.gfx must be one of sw, sw-ion, adreno: %s' % w)
-        # GPU core clock: 128 (default, PLL8 1/3) or 192 (PLL8 1/2; the kernel accepts it only when
-        # VDD_DIG is 1.05 V or higher).
-        if w.startswith('q20_gpu_mhz=') and w.split('=', 1)[1] not in ('128', '192'):
-            errs.append('q20_gpu_mhz must be 128 or 192 (200 and 266, which need PLL2, are not accepted): %s' % w)
+        # GPU core clock: 128 (default, PLL8 1/3), 192 (PLL8 1/2) or 266 (PLL2 1/3); the kernel accepts the
+        # last two only when VDD_DIG is 1.05 V or higher.
+        if w.startswith('q20_gpu_mhz=') and w.split('=', 1)[1] not in ('128', '192', '266'):
+            errs.append('q20_gpu_mhz must be 128, 192 or 266: %s' % w)
         # board-q20-batt.c. The charge limits (4350 mV, 1250 mA, 6-53 degrees C) are kernel constants;
         # nothing on the command line changes them. When q20_chg is guard or stock, adc is required
         # below (after the loop).
@@ -1258,9 +1260,10 @@ def cmd_selftest(_args):
        and errs_of(b, 'nosmp androidboot.q20.gfx=adreno') == [], 'good androidboot.q20.gfx')
     ok(errs_of(b, 'nosmp androidboot.q20.gfx=gpu') and errs_of(b, 'nosmp androidboot.q20.gfx=') and errs_of(b, 'nosmp androidboot.q20.gfx=Adreno'),
        'bad androidboot.q20.gfx')
-    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=128') == [] and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=192') == [], 'good q20_gpu_mhz')
+    ok(errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=128') == [] and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=192') == []
+       and errs_of(b, 'nosmp q20_gpu=kgsl q20_gpu_mhz=266') == [], 'good q20_gpu_mhz')
     ok(errs_of(b, 'nosmp q20_gpu_mhz=200') and errs_of(b, 'nosmp q20_gpu_mhz=') and errs_of(b, 'nosmp q20_gpu_mhz=192000000')
-       and errs_of(b, 'nosmp q20_gpu_mhz=266'), 'bad q20_gpu_mhz')
+       and errs_of(b, 'nosmp q20_gpu_mhz=400'), 'bad q20_gpu_mhz')
     # board-q20-batt.c
     ok(errs_of(b, 'nosmp q20_batt=on') == [] and errs_of(b, 'nosmp q20_batt=on,rt,adc') == []
        and errs_of(b, 'nosmp q20_batt=on,rt,debug,poll=30') == [] and errs_of(b, 'nosmp q20_batt=off') == [], 'good q20_batt')

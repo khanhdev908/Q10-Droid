@@ -1,0 +1,52 @@
+From 9523b6cb3c2cab4b63299d394eae5061c58d7f05 Mon Sep 17 00:00:00 2001
+From: x <a@b>
+Date: Sat, 12 Dec 2026 11:44:44 +0000
+Subject: [PATCH] ARM: msm: Q20: q20_fb=q10, the DSI video mode takeover of the
+ Q10 panel
+
+---
+ arch/arm/mach-msm/board-q20-display.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index deaf1d7b..64f48007 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -87,6 +87,7 @@
+  *                    before fb starts the refresh
+  *   q20_fb=reinit    clk+smmu+dsi+reset+panel-init+mdp+logo+frame+dispon+
+  *                    rddpm+fb: the stock power-on sequence without the rails
++ *   q20_fb=q10       BlackBerry Q10: takeover in DSI video mode (q10,bars: test pattern)
+  *   q20_fb=takeover,bars and q20_fb=reinit,bars
+  *                    the same chains with the colour bars (a test pattern)
+  *                    instead of the logo
+@@ -3032,6 +3033,8 @@ static const struct q20_fb_step {
+ /* q20_fb=takeover,bars and reinit,bars: the chains with the test pattern */
+ #define Q20_CHAIN_TAKEOVER_BARS	"clk+smmu+dsi+mdp+bars+frame+rddpm+fb"
+ #define Q20_CHAIN_REINIT_BARS	"clk+smmu+dsi+reset+panel-init+mdp+bars+frame+dispon+rddpm+fb"
++#define Q20_CHAIN_Q10		"clk+smmu+dsi+hsclk+mdp+logo+video+fb"
++#define Q20_CHAIN_Q10_BARS	"clk+smmu+dsi+hsclk+mdp+bars+video+fb"
+ 
+ static const struct q20_fb_step *q20_fb_find(const char *name, size_t len)
+ {
+@@ -3061,6 +3064,17 @@ static int q20_fb_run(const char *chain)
+ 		chain = Q20_CHAIN_REINIT;
+ 	else if (!strcmp(chain, "reinit,bars"))
+ 		chain = Q20_CHAIN_REINIT_BARS;
++	else if (!strcmp(chain, "q10") || !strcmp(chain, "q10,bars")) {
++		/*
++		 * BlackBerry Q10 (Capella AMOLED, DSI video mode): take over the
++		 * panel BB10 left lit and stream video with BB10's host settings.
++		 */
++		q20_fb_rate = 462;
++		q20_fb_lp = 0;
++		q20_fb_phy_ctrl0 = 0x47;
++		q20_fb_path = 0;
++		chain = strcmp(chain, "q10") ? Q20_CHAIN_Q10_BARS : Q20_CHAIN_Q10;
++	}
+ 	for (p = chain; *p; p += len) {
+ 		p += strspn(p, "+, \n");
+ 		len = strcspn(p, "+, \n");
+-- 
+2.43.0
+

@@ -13,6 +13,7 @@
 
 # --- no licence header -------------------------------------------------------------------
 # Data without a comment syntax.
+bb10/boot-chooser-app/font_data.c.gz no-header 1
 *.json no-header 1
 *.csv no-header 1
 *.tsv no-header 1

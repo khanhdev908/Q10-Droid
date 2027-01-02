@@ -450,7 +450,7 @@ def check_config(cfg):
         extra.append(('HOTPLUG_CPU', 'y', 'brought up late through /sys/devices/system/cpu/cpu1/online. platsmp-q20.c refuses to take it down'))
         # Adreno 225 bring-up and kgsl
         extra.append(('Q20_GPU', 'y', 'GPU bus and core clock (PLL8 128 MHz), power domain, reset, chip ID, GPU SMMU (board-q20-gpu.c). '
-                                      'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. No PLL2, RPM, TZ or PMIC write. '
+                                      'Default q20_gpu=off: no mapping, read or write, and kgsl is not initialised either. PLL2 is switched on only with q20_gpu_mhz=266 (patch 0120). No RPM, TZ or PMIC write. '
                                       'Only with q20_gpu_mhz=192 (patch 0049, default 128) PLL8 1/2 = 192 MHz: VDD_DIG is read (patch 0052: the S3 word of the RPM status, request and ACK pages; '
                                       'with q20_rail_pmic=on the PM8922 S3 register over SSBI, read only) and the rate is refused without evidence of 1.05 V or more'))
         extra.append(('MSM_KGSL', 'y', 'kgsl and adreno. kgsl_core_init and kgsl_3d_init go ahead only with q20_gpu=kgsl|manual-kgsl'))
@@ -2414,7 +2414,7 @@ DRIVER_CALL_OK = {
     ('__arm_ioremap', 'q20_gpu_map'): ('GPU bring-up: only when q20_gpu= is not off. MMCC 0x04000000 (0x1000), GCC 0x00903000 (0x1000: BB_PLL8_STATUS, '
                                        'BB_PLL_ENA_SC0), GPU 0x04300000 (0x2000), GPU SMMU 0x07C00000 (0x100000). The only writes are those in the per-step list in the header of board-q20-gpu.c, '
                                        'and /proc/q20_gpu keeps the value before and after each write. GPU and SMMU accesses are made with external aborts caught. '
-                                       'The MAXI_EN5 and PLL2 registers are only read'),
+                                       'The MAXI_EN5 register and the PLL2 dividers are only read; the PLL2 mode register is written with q20_gpu_mhz=266 (patch 0120)'),
     ('__arm_ioremap', 'q20_cpu_peek'): ('(patch 0048): only with q20_clkmeas=on and after cpu was written to /proc/q20_clk. Maps one page, reads one word and '
                                         'unmaps at once. It reads only the AUX source selection of the ACC 0x02088014, 0x02098014, 0x02011028, '
                                         'ID, STS0, STS1 and VCTL of SAW2 0x02089000 and 0x02099000, and the PTE fuse word 0x007000C0 (QFPROM). No write. Linux reads the SAW2, ACC and fuse '
@@ -2424,12 +2424,12 @@ DRIVER_CALL_OK = {
                                                   'GCC_APCS_CLK_DIAG alone (+0x1C, the debug multiplexer of the CPU clocks: TEST_CPUL2 of clock-8960.c) and restores the previous value '
                                                   'after measuring. The remaining writes go to the measurement registers of the GCC mapped by q20_clk_init (CLK_TEST, PDM_CLK_NS, RINGOSC_NS, '
                                                   'RINGOSC_TCXO_CTL) and are restored too. No HFPLL, mux, SAW, PMIC or RPM request write'),
-    ('__arm_ioremap', 'q20_gpu_rate_decide'): ('(patches 0049, 0052): once only, with q20_gpu_mhz=192 on the command line and when the core step of the GPU runs. Maps one RPM page, '
+    ('__arm_ioremap', 'q20_gpu_rate_decide'): ('(patches 0049, 0052): once only, with q20_gpu_mhz=192 or 266 on the command line and when the core step of the GPU runs. Maps one RPM page, '
                                                '0x00108000, reads the status word 0x0010808C, the request word 0x001087E4 and the ACK word 0x00108BE4 of PM8921 S3 (VDD_DIG) '
                                                'and unmaps at once (mach/q20_rails.h). No write (no RPM request is sent). With q20_rail_pmic=on on the command line it only reads seven PM8922 registers '
                                                'over SSBI (0x0E8, S3 0x1E0, S8 0x1F8, S5 0x025, S6 0x036, L23 0x0DA, L24 0x0DC. No bank select write either) and '
                                                'maps one page of SAW2 0x02089000, reads VCTL alone and unmaps at once (an address echo cpu has already read on the phone). '
-                                               'Without any evidence of 1.05-1.3 V, or with a single value saying it is lower, 192 MHz is refused and 128 MHz stays. '
+                                               'Without any evidence of 1.05-1.3 V, or with a single value saying it is lower, both are refused and 128 MHz stays. '
                                                'By default (no q20_gpu_mhz, or 128) nothing is mapped'),
     ('__arm_ioremap', 'platform_smp_prepare_cpus'): ('second core: one page, the park page of q20_park= (CPU1 becomes possible only when it is inside the trace window and outside the banks: '
                                                      'smp_init_cpus -> q20_smp_park_ok). The only writes are the release word (+0x208) and the trace block (+0x800, 0x40 bytes)'),

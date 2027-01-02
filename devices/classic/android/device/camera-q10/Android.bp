@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The bb2droid Authors
+// BlackBerry Q10: camera.q10, the camera HAL module for the Q10 (rear and front camera through the V4L2 devices of
+// kernel patch 0118). What it offers: top of module.c. In no image by itself: devices/q10/scripts/q10-camera.sh
+// builds it and puts it into the vendor partition of a finished card, as camera.q20.so (ro.hardware.camera=q20) in
+// place of the Classic's torch module, together with init.q10.camera.rc, q10-camera.xml
+// and media_profiles_V1_0.xml (the video qualities, without which the Camera app does not start).
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+cc_library_shared {
+    name: "camera.q10",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: [
+        "device.c",
+        "metadata.c",
+        "module.c",
+        "q10_image.c",
+        "q10_jpeg.c",
+        "q10_video.c",
+    ],
+    c_std: "gnu11",
+    header_libs: ["libhardware_headers"],
+    shared_libs: [
+        "libcamera_metadata",
+        "libhardware",
+        "libjpeg",
+        "liblog",
+    ],
+    cflags: [
+        "-DLOG_TAG=\"camera.q10\"",
+        "-O3",
+        "-Wall",
+        "-Werror",
+        "-Wextra",
+    ],
+}

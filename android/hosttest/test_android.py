@@ -791,11 +791,17 @@ class FirmwareImport(unittest.TestCase):
             with open(path, encoding='utf-8') as source:
                 image.update(line.strip().split('|') for line in source if '|' in line and not line.startswith('#'))
         self.assertEqual(sorted(set(slot for slot, _, _ in pins)), sorted(SLOTS))
+        known, image_of = {}, {}
         for slot, digest, size in pins:
             self.assertRegex(digest, r'\A[0-9a-f]{64}\Z')
             self.assertRegex(size, r'\A[1-9][0-9]{0,6}\Z')
             listed = 'etc/firmware/a225p5_pm4.fw' if slot == 'gpu-pm4p5' else 'vendor/' + IMAGE_COPY[slot]
-            self.assertEqual(image[listed], digest, slot)
+            known.setdefault(slot, []).append(digest)
+            image_of[slot] = image[listed]
+        # Two calibrations are known, the Classic's and the Q10's; the image of this port carries the Q10's.
+        self.assertEqual({slot: digests[-1] for slot, digests in known.items()}, image_of)
+        self.assertEqual({slot: len(digests) for slot, digests in known.items()},
+                         {slot: 2 if slot == 'wifi-cal' else 1 for slot in SLOTS})
         with open(os.path.join(ROOT, 'kernel', 'msm8960', 'gpu-fw.sha256'), encoding='utf-8') as source:
             built_in = source.read()
         self.assertIn('  a225_pm4.fw\n', built_in)

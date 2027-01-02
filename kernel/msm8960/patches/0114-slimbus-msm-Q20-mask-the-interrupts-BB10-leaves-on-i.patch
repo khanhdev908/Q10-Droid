@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 06:07:24 +0000
+Subject: [PATCH 114/115] slimbus: msm: Q20: mask the interrupts BB10 leaves on
+ in the ported device
+
+PGD_INT_EN reads 3 on the Q10.  Nothing services these interrupts, so the
+storm guard disabled the controller's line and codec access timed out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ drivers/slimbus/slim-msm-ctrl.c | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/slimbus/slim-msm-ctrl.c b/drivers/slimbus/slim-msm-ctrl.c
+index 9ce0a034..1e37762c 100644
+--- a/drivers/slimbus/slim-msm-ctrl.c
++++ b/drivers/slimbus/slim-msm-ctrl.c
+@@ -1004,6 +1004,11 @@ static irqreturn_t msm_slim_interrupt(int irq, void *d)
+ 		u32 fst = readl_relaxed(dev->base + FRM_INT_STAT) & fen;
+ 		u32 ien = readl_relaxed(dev->base + INTF_INT_EN);
+ 		u32 ist = readl_relaxed(dev->base + INTF_INT_STAT) & ien;
++		/* BB10 leaves the ported device's own interrupts on (Q10: 3) */
++		u32 pen = readl_relaxed(dev->base +
++					CFG_PORT(PGD_INT_EN, dev->ver));
++		u32 pst = readl_relaxed(dev->base +
++					CFG_PORT(PGD_INT_STAT, dev->ver)) & pen;
+ 
+ 		if (other)
+ 			writel_relaxed(other, dev->base + MGR_INT_CLR);
+@@ -1015,11 +1020,17 @@ static irqreturn_t msm_slim_interrupt(int irq, void *d)
+ 			writel_relaxed(ien & ~ist, dev->base + INTF_INT_EN);
+ 			writel_relaxed(ist, dev->base + INTF_INT_CLR);
+ 		}
+-		if (other || fst || ist) {
++		if (pst) {
++			writel_relaxed(pen & ~pst, dev->base +
++				       CFG_PORT(PGD_INT_EN, dev->ver));
++			writel_relaxed(pst, dev->base +
++				       CFG_PORT(PGD_INT_CLR, dev->ver));
++		}
++		if (other || fst || ist || pst) {
+ 			mb();
+ 			if (printk_ratelimit())
+-				dev_err(dev->dev, "Q20: interrupt not serviced by this driver: manager 0x%08x cleared, framer 0x%08x and interface 0x%08x masked and cleared\n",
+-					other, fst, ist);
++				dev_err(dev->dev, "Q20: interrupt not serviced by this driver: manager 0x%08x cleared, framer 0x%08x, interface 0x%08x and ported device 0x%08x masked and cleared\n",
++					other, fst, ist, pst);
+ 		}
+ 		if ((stat & ~other) || pstat) {
+ 			idle_runs = 0;
+-- 
+2.43.0
+

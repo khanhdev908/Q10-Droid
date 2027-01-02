@@ -1,0 +1,1165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 16:48:12 +0000
+Subject: [PATCH] ARM: msm: Q20: one preview picture of the Q10's cameras
+
+"echo grab rear" or "echo grab front" to /proc/q20_cam (q20_cam=q10)
+starts the M9MO's preview at 1024x768 YUV 4:2:2, receives it through
+CSIPHY0, CSID0, ISPIF PIX0 and the VFE's CAMIF into memory, keeps the
+30th frame and powers everything off again.  /proc/q20_cam_frame holds the
+picture until the next command.
+
+The receiver is board-q10-camera-rx.c.  It polls, requests no interrupt,
+refuses to start when BB10 left part of the camera hardware on, and puts
+every clock controller register it changed back.  PLL2 is started for the
+178 MHz CSI clock and the VFE when it is off.  The frames go into two
+blocks of pages which stay allocated.
+
+The words sent to the processor are fixed lists; categories 0x0E and 0x0F,
+which reach its flash, are refused in them.
+
+Compiled only; not yet run on the phone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ arch/arm/mach-msm/Kconfig               |   5 +
+ arch/arm/mach-msm/Makefile              |   2 +-
+ arch/arm/mach-msm/board-q10-camera-rx.c | 735 ++++++++++++++++++++++++
+ arch/arm/mach-msm/board-q10-camera-rx.h |  19 +
+ arch/arm/mach-msm/board-q20-camera.c    | 219 ++++++-
+ 5 files changed, 954 insertions(+), 26 deletions(-)
+ create mode 100644 arch/arm/mach-msm/board-q10-camera-rx.c
+ create mode 100644 arch/arm/mach-msm/board-q10-camera-rx.h
+
+diff --git a/arch/arm/mach-msm/Kconfig b/arch/arm/mach-msm/Kconfig
+index 202e7528..370fffb7 100644
+--- a/arch/arm/mach-msm/Kconfig
++++ b/arch/arm/mach-msm/Kconfig
+@@ -1550,6 +1550,11 @@ config Q20_CAMERA_PROBE
+ 	  the cameras only: visible only with the test initramfs built in.
+ 	  See arch/arm/mach-msm/board-q20-camera.c.
+ 
++	  q20_cam=q10 (BlackBerry Q10) powers and starts the camera
++	  processor instead, and takes one preview picture of either camera
++	  ("echo grab rear", then /proc/q20_cam_frame), see
++	  arch/arm/mach-msm/board-q10-camera-rx.c.
++
+ config Q20_CPUFREQ_MUX
+ 	bool "Q20: Krait clock switch between HFPLL and PLL8 (test aid)"
+ 	depends on INITRAMFS_SOURCE="/src/q20-initramfs-test/initramfs.list"
+diff --git a/arch/arm/mach-msm/Makefile b/arch/arm/mach-msm/Makefile
+index 3b10ea0d..f4f17330 100644
+--- a/arch/arm/mach-msm/Makefile
++++ b/arch/arm/mach-msm/Makefile
+@@ -360,7 +360,7 @@ obj-$(CONFIG_Q20_AUDIO_PROBE) += board-q20-audio.o
+ obj-$(CONFIG_Q20_IDLE) += board-q20-idle.o
+ obj-$(CONFIG_Q20_GSBI8_I2C) += board-q20-gsbi8.o
+ obj-$(CONFIG_Q20_TORCH) += board-q20-torch.o
+-obj-$(CONFIG_Q20_CAMERA_PROBE) += board-q20-camera.o
++obj-$(CONFIG_Q20_CAMERA_PROBE) += board-q20-camera.o board-q10-camera-rx.o
+ obj-$(CONFIG_Q20_CPUFREQ_MUX) += board-q20-cpufreq.o
+ obj-$(CONFIG_Q20_SCREENOFF) += board-q20-screenoff.o
+ 
+diff --git a/arch/arm/mach-msm/board-q10-camera-rx.c b/arch/arm/mach-msm/board-q10-camera-rx.c
+new file mode 100644
+index 00000000..782117c4
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q10-camera-rx.c
+@@ -0,0 +1,735 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/* Copyright The bb2droid Authors */
++/*
++ * BlackBerry Q10: a still picture from the camera processor's video link into
++ * memory (q20_cam=q10, test aid; board-q20-camera.c drives the processor).
++ *
++ *   M9MO -> CSIPHY0 -> CSID0 -> ISPIF PIX0 -> VFE CAMIF, raw -> write master 0
++ *
++ * The link: port 0, 4 lanes, YUV 4:2:2 with 8 bits a sample.  The CAMIF is
++ * told that every byte is a pixel, so the VFE stores the lines as they come.
++ * The register values are those the phone's own system uses for this link.
++ *
++ * No interrupt is requested: the VFE's status bits are polled, and the GIC
++ * lines of the VFE and the ISPIF stay disabled.
++ *
++ * Clocks.  Everything here is found off after the handoff and is refused
++ * otherwise.  Every clock controller register that is changed is listed in
++ * q10_rx_kept[], saved first and put back at the end.  PLL2 (800 MHz) is
++ * started if it is off, and stopped again; one that runs is used as it is.
++ * A block is only touched while its clocks run: an access to a stopped one
++ * would hang the bus.
++ *
++ * Memory: two blocks of pages, taken at the first picture and never given
++ * back, so that nothing the VFE may still write can hit other data.
++ */
++#include <linux/kernel.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/err.h>
++#include <linux/gfp.h>
++#include <linux/hrtimer.h>
++#include <linux/io.h>
++#include <linux/ktime.h>
++#include <linux/mm.h>
++#include <linux/sizes.h>
++#include <linux/string.h>
++#include <mach/msm_iomap.h>
++
++#include "board-q10-camera-rx.h"
++
++/* ---- the multimedia clock controller (clock-8960.c) ---- */
++
++#define MM(off)			(MSM_MMSS_CLK_CTL_BASE + (off))
++#define MM_AHB_EN		0x008
++#define  AHB_CSI		BIT(7)
++#define  AHB_VFE		BIT(13)
++#define  AHB_SMMU		BIT(15)
++#define MM_AXI_EN		0x018
++#define  AXI_VFE		BIT(18)
++#define MM_CSI0_CC		0x040
++#define MM_CSI0_MD		0x044
++#define MM_CSI0_NS		0x048
++#define  CSI0_PHY_EN		BIT(8)
++#define MM_MISC_CC		0x058
++#define  MISC_PIX_RDI_EN	(BIT(26) | BIT(13))
++#define  MISC_PIX_RDI_SEL	(BIT(25) | BIT(12))	/* 0: from CSI0 */
++#define MM_VFE_CC		0x104
++#define  VFE_CSI_EN		BIT(12)
++#define MM_VFE_MD		0x108
++#define MM_VFE_NS		0x10C
++#define MM_TIMER_CC		0x160
++#define MM_TIMER_MD		0x164
++#define MM_TIMER_NS		0x168
++#define MM_VFE_GFS		0x198
++#define  GFS_CLAMP		BIT(5)
++#define  GFS_ENABLE		BIT(8)
++#define MM_HALT_B		0x1CC
++#define MM_HALT_E		0x1D8
++#define MM_HALT_F		0x1DC
++#define MM_HALT_I		0x1E8
++#define MM_RESET_AXI		0x208
++#define MM_RESET_AHB		0x20C
++#define MM_RESET_CORE		0x210
++#define MM_RESET_CORE2		0x214
++#define MM_MISC_CC3		0x238
++#define  MISC3_EN		(BIT(10) | BIT(6) | BIT(2))
++#define  MISC3_SEL		(BIT(13) | BIT(12) | BIT(9) | BIT(8) | BIT(5) | BIT(4) | BIT(1) | BIT(0))
++#define MM_VFE_CC2		0x23C
++#define  CC2_RETAIN		BIT(31)
++#define MM_PLL2_MODE		0x31C
++#define MM_PLL2_L		0x320
++#define MM_PLL2_M		0x324
++#define MM_PLL2_N		0x328
++#define MM_PLL2_STATUS		0x334
++#define  PLL2_LOCKED		BIT(0)
++
++/* A root with an M/N counter: branch, root, counter, dual-edge mode */
++#define CC_BRANCH		BIT(0)
++#define CC_ROOT			BIT(2)
++#define CC_MN			BIT(5)
++#define CC_MODE			0xC0
++#define CC_MODE_DUAL		0x80
++
++/* PLL2 * 2/9 = 177.78 MHz for the CSI and the PHY's timer, PLL2 / 3 for the VFE */
++#define CSI_MD			0x000002F6
++#define CSI_NS			0xF8000001
++#define VFE_MD			0x000001FC
++#define VFE_NS			0x00FD0001
++
++/* In the order they go back; only the bits of the mask. */
++static const struct { u16 off; u32 mask; } q10_rx_kept[] = {
++	{ MM_MISC_CC3,	  MISC3_EN | MISC3_SEL },
++	{ MM_MISC_CC,	  MISC_PIX_RDI_EN | MISC_PIX_RDI_SEL },
++	{ MM_RESET_CORE2, BIT(0) | BIT(1) },
++	{ MM_TIMER_MD, ~0 }, { MM_TIMER_NS, ~0 }, { MM_TIMER_CC, ~0 },
++	{ MM_CSI0_MD, ~0 }, { MM_CSI0_NS, ~0 }, { MM_CSI0_CC, ~0 },
++	{ MM_VFE_CC2,	  CC2_RETAIN },
++	{ MM_RESET_CORE,  BIT(15) }, { MM_RESET_AHB, BIT(0) }, { MM_RESET_AXI, BIT(9) },
++	{ MM_VFE_MD, ~0 }, { MM_VFE_NS, ~0 }, { MM_VFE_CC, ~0 },
++	{ MM_AXI_EN,	  AXI_VFE },
++	{ MM_AHB_EN,	  AHB_CSI | AHB_VFE | AHB_SMMU },
++};
++static u32 q10_rx_found[ARRAY_SIZE(q10_rx_kept)];
++
++/* ---- the blocks ---- */
++
++enum { RX_VFE, RX_CSID, RX_ISPIF, RX_PHY, RX_SMMU, RX_NBLOCKS };
++static const struct { u32 at, size; } q10_rx_at[RX_NBLOCKS] = {
++	[RX_VFE]   = { 0x04500000, SZ_4K },
++	[RX_CSID]  = { 0x04800000, SZ_1K },
++	[RX_ISPIF] = { 0x04800800, SZ_1K },
++	[RX_PHY]   = { 0x04800C00, SZ_1K },
++	[RX_SMMU]  = { 0x07900000, SZ_1M },
++};
++static void __iomem *q10_rx_io[RX_NBLOCKS];
++
++#define VFE_VERSION		0x000
++#define VFE_RESET		0x004
++#define VFE_IRQ_CMD		0x018
++#define VFE_IRQ_MASK0		0x01C
++#define VFE_IRQ_MASK1		0x020
++#define VFE_IRQ_CLEAR0		0x024
++#define VFE_IRQ_CLEAR1		0x028
++#define VFE_IRQ_STATUS0		0x02C
++#define  S0_CAMIF_SOF		BIT(0)
++#define  S0_REG_UPDATE		BIT(5)
++#define  S0_WM0_DONE		BIT(6)
++#define VFE_IRQ_STATUS1		0x030
++#define  S1_CAMIF_ERROR		BIT(0)
++#define  S1_VIOLATION		BIT(7)
++#define  S1_WM_OVERFLOW		0x7F00
++#define  S1_AXI_ERROR		BIT(22)
++#define  S1_RESET_ACK		BIT(23)
++#define  S1_ERRORS		(S1_CAMIF_ERROR | S1_VIOLATION | S1_WM_OVERFLOW | S1_AXI_ERROR)
++#define VFE_BUS_CMD		0x038
++#define VFE_XBAR		0x040
++#define VFE_WM0_CFG		0x04C
++#define VFE_WM0_PING		0x050
++#define VFE_WM0_PONG		0x054
++#define VFE_WM0_UB		0x058
++#define VFE_WM0_SIZE		0x05C
++#define VFE_WM0_BUF		0x060
++#define VFE_PINGPONG		0x180
++#define VFE_AXI_CMD		0x1D8
++#define VFE_AXI_STATUS		0x1DC
++#define VFE_CAMIF_CMD		0x1E0
++#define VFE_CAMIF_CFG		0x1E4
++#define VFE_CAMIF_FRAME		0x1EC
++#define VFE_CAMIF_PIXELS	0x1F0
++#define VFE_CAMIF_LINES		0x1F4
++#define VFE_CAMIF_STATUS	0x204
++#define VFE_REG_UPDATE		0x260
++
++#define ISPIF_RESET		0x000
++#define ISPIF_CMD		0x004
++#define ISPIF_INPUT_SEL		0x00C
++#define ISPIF_PIX0_CIDS		0x010
++#define ISPIF_PIX0_STATUS	0x024
++#define ISPIF_CMD1		0x030
++#define ISPIF_IRQ_MASK		0x100
++#define ISPIF_IRQ_CLEAR		0x104
++#define ISPIF_IRQ_STATUS	0x108
++#define  ISPIF_PIX0_EVENTS	(0x249 | BIT(12))	/* frame starts, overflow */
++#define  ISPIF_RESET_DONE	BIT(27)
++#define ISPIF_IRQ_GO		0x124
++/* two bits per channel, 3 = leave it: only PIX0's channel 0 */
++#define ISPIF_PIX0_START	0xFFFFFFFD
++#define ISPIF_PIX0_STOP		0xFFFFFFFE
++
++/* CSID and PHY in reset-then-write order */
++#define CSID_CORE		0x004
++#define CSID_RESET		0x008
++#define CSID_VC0_TYPES		0x00C
++#define CSID_CID0		0x01C
++#define CSID_IRQ_CLEAR		0x05C
++#define CSID_IRQ_MASK		0x060
++#define CSID_IRQ_STATUS		0x064
++#define CSID_PACKETS		0x08C
++#define CSID_ECC		0x090
++#define CSID_CRC		0x094
++#define CSID_4_LANES		0x10003F93
++#define CSID_YUV422_8		0x1E
++#define CSID_CID0_CFG		0x11	/* on, 8 bits a sample */
++#define PHY_LANE(n)		(0x040 * (n))
++#define PHY_CLOCK_LANE		0x100
++#define PHY_RESET		0x140
++#define PHY_POWER		0x144
++#define PHY_INIT_TIME		0x1E0
++#define PHY_SETTLE		20	/* timer clocks */
++
++#define Q10_RX_ORDER		9	/* 2 MiB each */
++#define Q10_RX_NBUFS		2
++
++static struct {
++	bool clocks;		/* the kept registers are saved and changed */
++	bool pll2;		/* started here */
++	bool vfe;		/* the VFE's power domain and clocks are on */
++	bool link;		/* CSID, PHY and ISPIF clocks run */
++	bool running;		/* write master 0 may write */
++	int frames, good;	/* good: the buffer of the last whole frame, or -1 */
++	u32 errors, seen0, seen1;
++	size_t len;
++	struct page *page[Q10_RX_NBUFS];
++	dma_addr_t dma[Q10_RX_NBUFS];
++	bool mapped;
++	q10_rx_note_t note;
++} q10_rx;
++
++static __printf(1, 2) void rx_note(const char *fmt, ...)
++{
++	char line[180];
++	va_list ap;
++
++	va_start(ap, fmt);
++	vsnprintf(line, sizeof(line), fmt, ap);
++	va_end(ap);
++	q10_rx.note(line);
++}
++
++static u32 rd(int block, u32 off)
++{
++	return readl_relaxed(q10_rx_io[block] + off);
++}
++
++static void wr(int block, u32 off, u32 v)
++{
++	writel_relaxed(v, q10_rx_io[block] + off);
++}
++
++static u32 mm_rd(u32 off)
++{
++	return readl_relaxed(MM(off));
++}
++
++static void mm_bits(u32 off, u32 mask, u32 v)
++{
++	writel_relaxed((mm_rd(off) & ~mask) | (v & mask), MM(off));
++	mb();
++}
++
++/* The halt bits clear once the branches run. */
++static bool mm_runs(u32 vec, u32 halted)
++{
++	int i;
++
++	for (i = 0; i < 200; i++) {
++		if (!(mm_rd(vec) & halted))
++			return true;
++		udelay(1);
++	}
++	rx_note("rx: clock does not run: halt register 0x%03x is 0x%08x, waiting for 0x%08x", vec, mm_rd(vec), halted);
++	return false;
++}
++
++/* ---- PLL2 ---- */
++
++static int q10_rx_pll2_on(void)
++{
++	u32 mode = mm_rd(MM_PLL2_MODE);
++	int i, held = 0;
++
++	if (mm_rd(MM_PLL2_L) != 29 || mm_rd(MM_PLL2_M) != 17 || mm_rd(MM_PLL2_N) != 27) {
++		rx_note("rx: PLL2 is not set to 800 MHz: L %u M %u N %u", mm_rd(MM_PLL2_L), mm_rd(MM_PLL2_M),
++			mm_rd(MM_PLL2_N));
++		return -EINVAL;
++	}
++	if ((mode & 7) == 7 && (mm_rd(MM_PLL2_STATUS) & PLL2_LOCKED)) {
++		rx_note("rx: PLL2 runs already, used as it is");
++		return 0;
++	}
++	if (mode & 0xF) {
++		rx_note("rx: PLL2 found half started: MODE 0x%x STATUS 0x%x", mode, mm_rd(MM_PLL2_STATUS));
++		return -EBUSY;
++	}
++	for (i = 0; i < 2000 && (mm_rd(MM_PLL2_STATUS) & PLL2_LOCKED); i++)
++		udelay(1);		/* left from an earlier run */
++	/* clock-pll.c, sr_pll_clk_enable(): reset, bypass, lock, output */
++	q10_rx.pll2 = true;
++	mm_bits(MM_PLL2_MODE, BIT(2), BIT(2));
++	udelay(10);
++	mm_bits(MM_PLL2_MODE, BIT(1), BIT(1));
++	udelay(60);
++	for (i = 0; i < 5000 && held < 50; i++) {
++		held = (mm_rd(MM_PLL2_STATUS) & PLL2_LOCKED) ? held + 1 : 0;
++		udelay(1);
++	}
++	if (held < 50) {
++		rx_note("rx: PLL2 does not lock: STATUS 0x%x", mm_rd(MM_PLL2_STATUS));
++		return -ETIMEDOUT;
++	}
++	mm_bits(MM_PLL2_MODE, BIT(0), BIT(0));
++	udelay(10);
++	return 0;
++}
++
++/* ---- clocks ---- */
++
++/* clock-local.c's order for a root that is off.  @reset: the counter's reset bit in @reset_at. */
++static void q10_rx_root(u32 cc, u32 md, u32 ns, u32 md_val, u32 ns_val, u32 reset_at, u32 reset, u32 branches)
++{
++	mm_bits(reset_at, reset, reset);
++	mm_bits(md, ~0, md_val);
++	mm_bits(cc, CC_MODE, CC_MODE_DUAL);
++	mm_bits(ns, ~0, ns_val | (reset_at == ns ? reset : 0));
++	mm_bits(reset_at, reset, 0);
++	mm_bits(cc, CC_MN, CC_MN);
++	mm_bits(cc, CC_ROOT, CC_ROOT);
++	mm_bits(cc, branches, branches);
++}
++
++static void q10_rx_vfe_resets(bool on)
++{
++	mm_bits(MM_RESET_AXI, BIT(9), on ? ~0 : 0);
++	mm_bits(MM_RESET_AHB, BIT(0), on ? ~0 : 0);
++	mm_bits(MM_RESET_CORE, BIT(15), on ? ~0 : 0);
++}
++
++static int q10_rx_clocks_on(void)
++{
++	int i, rc;
++
++	if ((mm_rd(MM_VFE_GFS) & GFS_ENABLE) || (mm_rd(MM_VFE_CC) & (CC_BRANCH | CC_ROOT | VFE_CSI_EN)) ||
++	    (mm_rd(MM_CSI0_CC) & (CC_BRANCH | CC_ROOT | CSI0_PHY_EN)) || (mm_rd(MM_TIMER_CC) & (CC_BRANCH | CC_ROOT)) ||
++	    (mm_rd(MM_MISC_CC) & MISC_PIX_RDI_EN) || (mm_rd(MM_MISC_CC3) & (MISC3_EN | MISC3_SEL))) {
++		rx_note("rx: refused, found in use: GFS 0x%x VFE 0x%x CSI0 0x%x timer 0x%x MISC 0x%x 0x%x",
++			mm_rd(MM_VFE_GFS), mm_rd(MM_VFE_CC), mm_rd(MM_CSI0_CC), mm_rd(MM_TIMER_CC),
++			mm_rd(MM_MISC_CC), mm_rd(MM_MISC_CC3));
++		return -EBUSY;
++	}
++	/* csi_p; csi0, its PHY, the pix and rdi clocks: not released here, only looked at */
++	if ((mm_rd(MM_RESET_AHB) & BIT(17)) ||
++	    (mm_rd(MM_RESET_CORE) & (BIT(8) | BIT(24) | BIT(26) | BIT(27) | BIT(29) | BIT(30)))) {
++		rx_note("rx: refused, found in reset: AHB 0x%x CORE 0x%x", mm_rd(MM_RESET_AHB), mm_rd(MM_RESET_CORE));
++		return -EBUSY;
++	}
++	for (i = 0; i < ARRAY_SIZE(q10_rx_kept); i++)
++		q10_rx_found[i] = mm_rd(q10_rx_kept[i].off);
++	q10_rx.clocks = true;
++	rc = q10_rx_pll2_on();
++	if (rc)
++		return rc;
++
++	mm_bits(MM_AHB_EN, AHB_CSI | AHB_VFE | AHB_SMMU, ~0);
++	mm_bits(MM_AXI_EN, AXI_VFE, ~0);
++	if (!mm_runs(MM_HALT_F, BIT(14) | BIT(16) | BIT(22)) || !mm_runs(MM_HALT_E, BIT(0)))
++		return -EIO;
++	q10_rx_root(MM_VFE_CC, MM_VFE_MD, MM_VFE_NS, VFE_MD, VFE_NS, MM_VFE_NS, BIT(7), CC_BRANCH);
++	if (!mm_runs(MM_HALT_B, BIT(6)))
++		return -EIO;
++	/* footswitch-8x60.c: the VFE's power domain, with its clocks running and in reset */
++	q10_rx_vfe_resets(true);
++	udelay(1);
++	mm_bits(MM_VFE_GFS, GFS_ENABLE, ~0);
++	udelay(1);
++	mm_bits(MM_VFE_GFS, GFS_CLAMP, 0);
++	q10_rx_vfe_resets(false);
++	mm_bits(MM_VFE_CC2, CC2_RETAIN, ~0);
++
++	q10_rx_root(MM_CSI0_CC, MM_CSI0_MD, MM_CSI0_NS, CSI_MD, CSI_NS, MM_CSI0_NS, BIT(7), CC_BRANCH | CSI0_PHY_EN);
++	q10_rx_root(MM_TIMER_CC, MM_TIMER_MD, MM_TIMER_NS, CSI_MD, CSI_NS, MM_TIMER_CC, BIT(8), CC_BRANCH);
++	if (!mm_runs(MM_HALT_B, BIT(13)) || !mm_runs(MM_HALT_I, BIT(9) | BIT(17)))
++		return -EIO;
++	/* the pix and rdi clocks from CSI0: the selectors are found 0 or go there now */
++	mm_bits(MM_MISC_CC, MISC_PIX_RDI_SEL, 0);
++	udelay(1);
++	mm_bits(MM_MISC_CC, MISC_PIX_RDI_EN, ~0);
++	mm_bits(MM_MISC_CC3, MISC3_EN, ~0);
++	mm_bits(MM_RESET_CORE2, BIT(0) | BIT(1), 0);
++	udelay(10);
++	q10_rx.link = true;
++	mm_bits(MM_VFE_CC, VFE_CSI_EN, ~0);
++	if (!mm_runs(MM_HALT_B, BIT(8)))
++		return -EIO;
++	q10_rx.vfe = true;
++	return 0;
++}
++
++static void q10_rx_clocks_off(void)
++{
++	int i;
++
++	if (!q10_rx.clocks)
++		return;
++	q10_rx.link = q10_rx.vfe = false;
++	mm_bits(MM_VFE_CC, VFE_CSI_EN, 0);
++	mm_bits(MM_MISC_CC, MISC_PIX_RDI_EN, 0);
++	mm_bits(MM_MISC_CC3, MISC3_EN, 0);
++	udelay(1);
++	mm_bits(MM_TIMER_CC, CC_BRANCH, 0);
++	mm_bits(MM_TIMER_CC, CC_ROOT, 0);
++	mm_bits(MM_CSI0_CC, CC_BRANCH | CSI0_PHY_EN, 0);
++	mm_bits(MM_CSI0_CC, CC_ROOT, 0);
++	if (mm_rd(MM_VFE_GFS) & GFS_ENABLE) {
++		mm_bits(MM_VFE_CC2, CC2_RETAIN, 0);
++		q10_rx_vfe_resets(true);
++		udelay(1);
++		mm_bits(MM_VFE_GFS, GFS_CLAMP, ~0);
++		udelay(1);
++		mm_bits(MM_VFE_GFS, GFS_ENABLE, 0);
++	}
++	mm_bits(MM_VFE_CC, CC_BRANCH, 0);
++	mm_bits(MM_VFE_CC, CC_ROOT, 0);
++	for (i = 0; i < ARRAY_SIZE(q10_rx_kept); i++)
++		mm_bits(q10_rx_kept[i].off, q10_rx_kept[i].mask, q10_rx_found[i]);
++	if (q10_rx.pll2)
++		mm_bits(MM_PLL2_MODE, 0xF, 0);
++	q10_rx.pll2 = false;
++	q10_rx.clocks = false;
++}
++
++/* ---- the VFE ---- */
++
++static void q10_rx_vfe_ack(u32 s0, u32 s1)
++{
++	wr(RX_VFE, VFE_IRQ_CLEAR0, s0);
++	wr(RX_VFE, VFE_IRQ_CLEAR1, s1);
++	wr(RX_VFE, VFE_IRQ_CMD, 1);
++	mb();
++}
++
++static int q10_rx_vfe_reset(u32 what)
++{
++	int i;
++
++	wr(RX_VFE, VFE_IRQ_MASK0, 0);
++	wr(RX_VFE, VFE_IRQ_MASK1, S1_RESET_ACK);
++	q10_rx_vfe_ack(~0, ~0);
++	wr(RX_VFE, VFE_RESET, what);
++	mb();
++	for (i = 0; i < 500; i++) {
++		udelay(100);
++		if (rd(RX_VFE, VFE_IRQ_STATUS1) & S1_RESET_ACK) {
++			wr(RX_VFE, VFE_IRQ_MASK1, 0);
++			q10_rx_vfe_ack(~0, ~0);
++			return 0;
++		}
++	}
++	rx_note("rx: the VFE does not answer its reset 0x%x", what);
++	return -ETIMEDOUT;
++}
++
++/* QNX's page tables are gone: the VFE's writes must not go through them. */
++static int q10_rx_smmu_off(void)
++{
++	int cb;
++
++	for (cb = 0; cb < 2; cb++) {
++		u32 off = cb << 12, v = rd(RX_SMMU, off);
++
++		if (!(v & BIT(0)))
++			continue;
++		wr(RX_SMMU, off, v & ~BIT(0));
++		mb();
++		rx_note("rx: SMMU context %d: 0x%x -> 0x%x", cb, v, rd(RX_SMMU, off));
++		if (rd(RX_SMMU, off) & BIT(0))
++			return -EIO;
++	}
++	return 0;
++}
++
++/* The CAMIF takes the whole frame, one "pixel" a byte; write master 0 stores the lines back to back. */
++static void q10_rx_vfe_setup(u32 bytes, u32 lines)
++{
++	const struct { u16 off; u32 v; } t[] = {
++		{ 0x00C, 0x07FFFFFF },			/* clock gating left to the blocks */
++		{ 0x048, 0 }, { 0x03C, 0x82AAA771 }, { 0x6F8, 0 },	/* bus: no skip, set-up, 8 bits a pixel */
++		{ 0x010, 0x14 }, { 0x014, 0 },		/* modules: none that works on the picture */
++		{ 0x1E8, 0 }, { VFE_CAMIF_FRAME, lines << 16 | bytes }, { VFE_CAMIF_PIXELS, bytes - 1 },
++		{ VFE_CAMIF_LINES, lines - 1 }, { 0x1F8, ~0 }, { 0x1FC, 0 }, { 0x200, 0 },
++		{ VFE_CAMIF_CFG, 0x80 },		/* raw output */
++		{ 0x034, 0 },				/* no composite interrupt */
++		{ 0x6FC, 0x00000003 }, { 0x734, 0x30000000 }, { 0x7A4, 0x60000000 },	/* PIX in, RDIs off */
++		{ 0x600, 0x80000000 },
++		{ VFE_WM0_CFG, 0 }, { VFE_WM0_PING, q10_rx.dma[0] }, { VFE_WM0_PONG, q10_rx.dma[1] },
++		{ VFE_WM0_UB, 0x217 }, { VFE_WM0_SIZE, (bytes / 16 - 1) << 16 | (lines - 1) },
++		{ VFE_WM0_BUF, (bytes / 8) << 16 | (lines - 1) << 4 | 1 },
++		{ 0x18C, 1 }, { 0x188, 1 },
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(t); i++)
++		wr(RX_VFE, t[i].off, t[i].v);
++	wr(RX_VFE, VFE_XBAR, (rd(RX_VFE, VFE_XBAR) & ~0xFF) | 0x60);	/* write master 0: the CAMIF */
++	q10_rx_vfe_ack(~0, ~0);
++	wr(RX_VFE, VFE_IRQ_MASK0, S0_CAMIF_SOF | S0_REG_UPDATE | S0_WM0_DONE);
++	wr(RX_VFE, VFE_IRQ_MASK1, S1_ERRORS);
++	mb();
++}
++
++/* ---- the link ---- */
++
++static void q10_rx_csid_reset(void)
++{
++	wr(RX_CSID, CSID_RESET, ~0);
++	mb();
++	udelay(1);
++	wr(RX_CSID, CSID_RESET, 1);
++	mb();
++}
++
++static void q10_rx_phy_reset(void)
++{
++	wr(RX_PHY, PHY_RESET, 1);
++	mb();
++	udelay(1);
++	wr(RX_PHY, PHY_RESET, 0);
++	mb();
++}
++
++static void q10_rx_link_setup(void)
++{
++	static const u8 data[5] = { 0x00, 0x5F, PHY_SETTLE, 0x05, 0x22 };
++	static const u8 clock[5] = { 0x00, 0x1F, PHY_SETTLE, 0xFF, 0x52 };
++	u32 off;
++	int n, i;
++
++	q10_rx_csid_reset();
++	wr(RX_CSID, CSID_CORE, CSID_4_LANES);
++	for (off = CSID_VC0_TYPES; off < CSID_IRQ_CLEAR; off += 4)
++		wr(RX_CSID, off, off == CSID_VC0_TYPES ? CSID_YUV422_8 : off == CSID_CID0 ? CSID_CID0_CFG : 0);
++	wr(RX_CSID, CSID_IRQ_CLEAR, ~0);
++	wr(RX_CSID, CSID_IRQ_MASK, 0x7FFFFFFF);
++
++	q10_rx_phy_reset();
++	for (i = 0; i < 5; i++) {
++		for (n = 0; n < 4; n++)
++			wr(RX_PHY, PHY_LANE(n) + 4 * i, data[i]);
++		wr(RX_PHY, PHY_CLOCK_LANE + 4 * i, clock[i]);
++	}
++	wr(RX_PHY, PHY_POWER, 0x3F);
++	wr(RX_PHY, PHY_INIT_TIME, 1);
++	mb();
++}
++
++static int q10_rx_ispif_setup(void)
++{
++	u32 st = 0;
++	int i;
++
++	wr(RX_ISPIF, ISPIF_IRQ_MASK, ISPIF_RESET_DONE | ISPIF_PIX0_EVENTS);
++	wr(RX_ISPIF, 0x10C, 0);
++	wr(RX_ISPIF, 0x118, 0);
++	wr(RX_ISPIF, ISPIF_RESET, 0x19);	/* PIX0's side only */
++	mb();
++	for (i = 0; i < 100 && !(st & ISPIF_RESET_DONE); i++) {
++		usleep_range(100, 150);
++		st = rd(RX_ISPIF, ISPIF_IRQ_STATUS);
++	}
++	wr(RX_ISPIF, ISPIF_IRQ_CLEAR, st);
++	wr(RX_ISPIF, ISPIF_IRQ_GO, 1);
++	mb();
++	if (!(st & ISPIF_RESET_DONE)) {
++		rx_note("rx: the ISPIF does not answer its reset (0x%08x)", st);
++		return -ETIMEDOUT;
++	}
++	wr(RX_ISPIF, ISPIF_INPUT_SEL, rd(RX_ISPIF, ISPIF_INPUT_SEL) & ~3);	/* PIX0 from CSID0 */
++	wr(RX_ISPIF, ISPIF_PIX0_CIDS, 1);
++	mb();
++	return 0;
++}
++
++static void q10_rx_ispif_cmd(u32 cmd)
++{
++	wr(RX_ISPIF, ISPIF_CMD, cmd);
++	wr(RX_ISPIF, ISPIF_CMD1, 0x0000FFFF);	/* nothing for the third RDI */
++	mb();
++}
++
++/* ---- memory ---- */
++
++static int q10_rx_memory(void)
++{
++	int i;
++
++	for (i = 0; i < Q10_RX_NBUFS; i++) {
++		if (!q10_rx.page[i])
++			q10_rx.page[i] = alloc_pages(GFP_KERNEL | __GFP_NOWARN, Q10_RX_ORDER);
++		if (!q10_rx.page[i]) {
++			rx_note("rx: no 2 MiB block of memory");
++			return -ENOMEM;
++		}
++	}
++	for (i = 0; i < Q10_RX_NBUFS; i++) {
++		memset(page_address(q10_rx.page[i]), 0, PAGE_SIZE << Q10_RX_ORDER);
++		q10_rx.dma[i] = dma_map_page(NULL, q10_rx.page[i], 0, PAGE_SIZE << Q10_RX_ORDER, DMA_BIDIRECTIONAL);
++	}
++	q10_rx.mapped = true;
++	return 0;
++}
++
++/* ---- the three calls ---- */
++
++int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note)
++{
++	u32 v;
++	int i, rc;
++
++	q10_rx.note = note;
++	q10_rx.frames = 0;
++	q10_rx.good = -1;
++	q10_rx.errors = q10_rx.seen0 = q10_rx.seen1 = 0;
++	q10_rx.len = line_bytes * lines;
++	if (!lines || !line_bytes || (line_bytes & 15) || q10_rx.len > (PAGE_SIZE << Q10_RX_ORDER))
++		return -EINVAL;
++	for (i = 0; i < RX_NBLOCKS; i++) {
++		if (!q10_rx_io[i])
++			q10_rx_io[i] = ioremap(q10_rx_at[i].at, q10_rx_at[i].size);
++		if (!q10_rx_io[i])
++			return -ENOMEM;
++	}
++	rc = q10_rx_memory();
++	if (!rc)
++		rc = q10_rx_clocks_on();
++	if (rc)
++		return rc;
++	v = rd(RX_VFE, VFE_VERSION);
++	rx_note("rx: clocks on, VFE 0x%x, VFE bus port halt word 0x%x", v, __raw_readl(MSM_RPM_BASE + 4 * 27));
++	if (v != 0x30408 && v != 0x3030B)
++		return -ENODEV;
++	rc = q10_rx_smmu_off();
++	if (!rc)
++		rc = q10_rx_vfe_reset(0x3FF);
++	if (rc)
++		return rc;
++	wr(RX_VFE, VFE_BUS_CMD, 0x7FFF);
++	mb();
++	q10_rx_link_setup();
++	rc = q10_rx_ispif_setup();
++	if (rc)
++		return rc;
++	q10_rx_ispif_cmd(ISPIF_PIX0_START);
++	q10_rx_vfe_setup(line_bytes, lines);
++	q10_rx.running = true;
++	wr(RX_VFE, VFE_BUS_CMD, 1);		/* write master 0 takes its set-up */
++	wr(RX_VFE, VFE_WM0_CFG, 1);
++	mb();
++	wr(RX_VFE, VFE_REG_UPDATE, 1);
++	wr(RX_VFE, VFE_CAMIF_CMD, 1);
++	mb();
++	return 0;
++}
++
++int q10_rx_wait(int frames, int ms)
++{
++	ktime_t end = ktime_add_us(ktime_get(), ms * 1000);
++	bool dirty = false;
++	u32 s0, s1;
++
++	while (ktime_to_ns(ktime_get()) < ktime_to_ns(end)) {
++		s0 = rd(RX_VFE, VFE_IRQ_STATUS0);
++		s1 = rd(RX_VFE, VFE_IRQ_STATUS1);
++		if (s0 || s1)
++			q10_rx_vfe_ack(s0, s1);
++		q10_rx.seen0 |= s0;
++		q10_rx.seen1 |= s1;
++		if (s1 & S1_ERRORS) {
++			q10_rx.errors++;
++			dirty = true;
++		}
++		if (s0 & S0_WM0_DONE) {
++			q10_rx.frames++;
++			if (q10_rx.frames >= frames && !dirty) {
++				/* the buffer that is not being written; the other one takes what still comes */
++				q10_rx.good = (rd(RX_VFE, VFE_PINGPONG) & BIT(0)) ? 0 : 1;
++				return 0;
++			}
++			dirty = false;
++		}
++		usleep_range(1000, 1500);
++	}
++	return -ETIMEDOUT;
++}
++
++static void q10_rx_report(void)
++{
++	rx_note("rx: %d frames, %u errors, VFE status 0x%08x 0x%08x, CAMIF 0x%08x, ISPIF 0x%08x", q10_rx.frames,
++		q10_rx.errors, q10_rx.seen0, q10_rx.seen1, rd(RX_VFE, VFE_CAMIF_STATUS), rd(RX_ISPIF, ISPIF_IRQ_STATUS));
++	rx_note("rx: CSID status 0x%08x, %u packets, ECC %u, CRC %u, last headers 0x%08x 0x%08x 0x%08x 0x%08x",
++		rd(RX_CSID, CSID_IRQ_STATUS), rd(RX_CSID, CSID_PACKETS), rd(RX_CSID, CSID_ECC), rd(RX_CSID, CSID_CRC),
++		rd(RX_CSID, 0x068), rd(RX_CSID, 0x06C), rd(RX_CSID, 0x070), rd(RX_CSID, 0x074));
++}
++
++bool q10_rx_off(const void **data, size_t *len)
++{
++	bool halted = true;
++	int i;
++
++	if (q10_rx.running) {
++		q10_rx_report();
++		q10_rx_ispif_cmd(ISPIF_PIX0_STOP);
++		for (i = 0; i < 50 && (rd(RX_ISPIF, ISPIF_PIX0_STATUS) & 0xF) != 0xF; i++)
++			usleep_range(1000, 1200);
++		wr(RX_VFE, VFE_WM0_CFG, 0);
++		wr(RX_VFE, VFE_CAMIF_CMD, 6);		/* stop now */
++		wr(RX_VFE, VFE_REG_UPDATE, 0xF);
++		mb();
++		wr(RX_VFE, VFE_AXI_CMD, 1);
++		mb();
++		for (i = 0; i < 500 && !(rd(RX_VFE, VFE_AXI_STATUS) & BIT(0)); i++)
++			udelay(100);
++		halted = i < 500;
++		if (!halted)
++			rx_note("rx: the VFE's bus side does not stop: no picture taken from it");
++		wr(RX_VFE, VFE_AXI_CMD, 0);
++		if (q10_rx_vfe_reset(0x3EF))
++			halted = false;
++		q10_rx.running = false;
++	}
++	if (q10_rx.link) {
++		q10_rx_phy_reset();
++		wr(RX_PHY, PHY_POWER, 0);
++		q10_rx_csid_reset();
++	}
++	q10_rx_clocks_off();
++	if (q10_rx.mapped) {
++		for (i = 0; i < Q10_RX_NBUFS; i++)
++			dma_unmap_page(NULL, q10_rx.dma[i], PAGE_SIZE << Q10_RX_ORDER, DMA_BIDIRECTIONAL);
++		q10_rx.mapped = false;
++	}
++	if (q10_rx.good < 0 || !halted)
++		return false;
++	*data = page_address(q10_rx.page[q10_rx.good]);
++	*len = q10_rx.len;
++	return true;
++}
+diff --git a/arch/arm/mach-msm/board-q10-camera-rx.h b/arch/arm/mach-msm/board-q10-camera-rx.h
+new file mode 100644
+index 00000000..44518641
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q10-camera-rx.h
+@@ -0,0 +1,19 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++#ifndef Q10_CAMERA_RX_H
++#define Q10_CAMERA_RX_H
++#include <linux/types.h>
++
++/* One line of the report; board-q20-camera.c keeps it for /proc/q20_cam. */
++typedef void (*q10_rx_note_t)(const char *line);
++
++/*
++ * The receiver of the Q10's camera processor: CSI port 0, 4 lanes, 8 bits a
++ * sample.  All three sleep and are called with the camera lock held.
++ */
++int q10_rx_on(u32 line_bytes, u32 lines, q10_rx_note_t note);
++/* The processor sends: waits for @frames frames, keeps the last one. */
++int q10_rx_wait(int frames, int ms);
++/* Stops the receiver, puts the clocks back.  True: @data holds the picture. */
++bool q10_rx_off(const void **data, size_t *len);
++#endif
+diff --git a/arch/arm/mach-msm/board-q20-camera.c b/arch/arm/mach-msm/board-q20-camera.c
+index 345be91e..5e3c3b9a 100644
+--- a/arch/arm/mach-msm/board-q20-camera.c
++++ b/arch/arm/mach-msm/board-q20-camera.c
+@@ -114,7 +114,8 @@
+  *     i2c-qup), the QUP block's own registers.
+  * Never written: CAMCLK MD/NS, CSI, VFE, any footswitch, a PMIC register
+  * (SSBI is read only: the model, 0x0C4 and 0x0CC), any other RPM resource,
+- * GSBI4_CTRL, PLL votes.  No CSI receiver, VFE or V4L2 device is set up.
++ * GSBI4_CTRL, PLL votes.  No CSI receiver, VFE or V4L2 device is set up
++ * (on the Q10: board-q10-camera-rx.c sets up the first two for one picture).
+  *
+  * q20_cam=q10 (BlackBerry Q10): the probes above are refused, their pins do
+  * other things there.  See "The Q10" below.
+@@ -158,6 +159,7 @@
+ 
+ #include "clock-local.h"
+ #include "board-q20-tlmm.h"
++#include "board-q10-camera-rx.h"
+ 
+ /* ======================================================================== */
+ /* Constants                                                                */
+@@ -469,7 +471,7 @@ static struct {
+ 	char verdict[200];
+ 	ktime_t when;
+ 	s64 powered_us;
+-	char steps[3072];
++	char steps[6144];
+ 	int len;
+ } q20_cam_last = { .cam = -1 };
+ 
+@@ -1431,12 +1433,15 @@ static noinline struct i2c_adapter * __init q20_cam_bus_up(void)
+  * Both cameras of the Q10 sit behind a Samsung M9MO image processor on
+  * GSBI4 (0x1f).  "probe isp" powers it, reads the version of the program in
+  * its flash and powers it off; "start isp" also starts that program and
+- * reads what it says about itself.  No picture is taken.
++ * reads what it says about itself.  "grab rear" and "grab front" then let it
++ * send that camera's preview for about a second and keep one picture of it
++ * (board-q10-camera-rx.c): /proc/q20_cam_frame, 1024x768, U Y V Y bytes.
+  *
+  * The processor's flash holds its only program: a failed write would end
+  * the camera.  So there is no general write here.  What can be sent is
+- * q10_isp_cmds[] and q10_isp_regs[], by index, all of it what BB10 sends at
+- * every start; none of it erases or programs the flash.
++ * q10_isp_cmds[], q10_isp_regs[] and the word lists of the preview, by index,
++ * all of it what BB10 sends at every start; none of it erases or programs the
++ * flash.
+  *
+  * Pins, all found as outputs at 0 with the cameras closed; only their output
+  * value is written: TLMM 2 (1.2 V), 3 (1.8 V), 78 (power), 54 (reset, active
+@@ -1694,21 +1699,18 @@ static void q10_isp_power_down(void)
+ 	msleep(50);
+ }
+ 
+-/* The program says it runs: an edge, and bit 0 of the interrupt factor 00,1c. */
+-static int q10_isp_start(void)
++/* The change asked for after @seen edges is done: an edge, and bit 0 of the interrupt factor 00,1c. */
++static int q10_isp_done(int seen, int limit_ms)
+ {
+-	ktime_t end = ktime_add_us(ktime_get(), Q10_ISP_START_MS * 1000);
+-	int seen = atomic_read(&q10_isp_edges), i, rc;
+-	u32 v = 0;
++	ktime_t end = ktime_add_us(ktime_get(), limit_ms * 1000);
++	int i, rc;
++	u32 v;
+ 
+-	rc = q10_isp_cmd(Q10_ISP_START);
+-	if (rc)
+-		return rc;
+ 	do {
+ 		if (!q10_isp_edge(seen, 200))
+ 			continue;
+ 		seen = atomic_read(&q10_isp_edges);
+-		for (i = 0; i < 10; i++) {
++		for (i = 0, v = 0; i < 10; i++) {
+ 			rc = q10_isp_read(0x00, 0x1C, 1, &v);
+ 			if (rc != -EBUSY)
+ 				break;
+@@ -1716,12 +1718,21 @@ static int q10_isp_start(void)
+ 		}
+ 		q20_cam_note("isp: interrupt factor 0x%x (%d)", v, rc);
+ 		if (!rc && (v & 1))
+-			break;
+-		v = 0;
++			return 0;
+ 	} while (ktime_to_ns(ktime_get()) < ktime_to_ns(end));
+-	if (!(v & 1))
+-		return -ETIMEDOUT;
+-	rc = q10_isp_cmd(Q10_ISP_AFTER_START);
++	return -ETIMEDOUT;
++}
++
++static int q10_isp_start(void)
++{
++	int seen = atomic_read(&q10_isp_edges), i, rc;
++	u32 v = 0;
++
++	rc = q10_isp_cmd(Q10_ISP_START);
++	if (!rc)
++		rc = q10_isp_done(seen, Q10_ISP_START_MS);
++	if (!rc)
++		rc = q10_isp_cmd(Q10_ISP_AFTER_START);
+ 	if (rc)
+ 		return rc;
+ 	for (i = 0; i < ARRAY_SIZE(q10_isp_facts); i++) {
+@@ -1734,14 +1745,140 @@ static int q10_isp_start(void)
+ 	return 0;
+ }
+ 
++/* ---- one picture of the preview ---- */
++
++#define Q10_ISP_WIDTH		1024
++#define Q10_ISP_HEIGHT		768
++#define Q10_ISP_FRAMES		30	/* exposure and white balance settle meanwhile */
++#define Q10_ISP_FRAMES_MS	6000	/* the processor sends fewer a second in the dark */
++
++/* Category, byte, length; the value for the rear and for the front camera. */
++struct q10_isp_word { u8 cat, byte, len; u32 rear, front; };
++
++static const struct q10_isp_word q10_isp_preview[] = {
++	{ 0x0D, 0xC6, 1, 1, 1 },
++	{ 0x03, 0x4F, 1, 0, 0 },
++	{ 0x09, 0x02, 1, 0x0A, 0x0A },
++	{ 0x09, 0x5A, 1, 0x14, 0x14 },
++	{ 0x00, 0x17, 1, 1, 0 },		/* which camera */
++	{ 0x02, 0x01, 1, 1, 1 },
++	{ 0x02, 0x59, 1, 1, 1 },
++	{ 0x02, 0x6B, 1, 0, 0 },
++	{ 0x02, 0x6D, 1, 0x17, 0x17 },
++	{ 0x02, 0x6E, 1, 9, 3 },
++	{ 0x03, 0x34, 1, 0x11, 0x11 },
++	{ 0x02, 0x00, 1, 0, 0 },
++	{ 0x00, 0x11, 1, 0x80, 0x80 },
++	{ 0x01, 0x04, 2, 0, 0 },
++	{ 0x01, 0x0E, 2, 9, 0x0A },
++	{ 0x00, 0x10, 1, 1, 1 },		/* which interrupts */
++	{ 0x0B, 0x01, 1, 0x25, 0x17 },		/* still size: whole sensor */
++	{ 0x0B, 0x06, 1, 0x15, 0x15 },
++	{ 0x0B, 0x0F, 4, 0x380000, 0x200000 },	/* still: most bytes */
++	{ 0x0B, 0x13, 4, 0x1400, 0x1400 },
++	{ 0x01, 0x6E, 1, 2, 2 },
++	{ 0x01, 0x1C, 1, 1, 1 },
++	{ 0x01, 0x68, 1, 2, 2 },
++	{ 0x01, 0x01, 1, 0x20, 0x20 },		/* preview size: 1024x768 */
++};
++static const struct q10_isp_word q10_isp_go[] = { { 0x00, 0x0B, 1, 2, 2 } };
++static const struct q10_isp_word q10_isp_gone[] = { { 0x03, 0x50, 1, 2, 2 }, { 0x03, 0x36, 1, 0, 0 } };
++static const struct q10_isp_word q10_isp_halt[] = { { 0x00, 0x10, 1, 1, 1 }, { 0x00, 0x0B, 1, 1, 1 } };
++
++static const u8 *q10_isp_frame;		/* the last picture, in the receiver's memory */
++static size_t q10_isp_frame_len;
++
++static int q10_isp_words(const struct q10_isp_word *w, int n, bool front, const char *what)
++{
++	int i, k, rc;
++
++	for (i = 0; i < n; i++) {
++		u32 v = front ? w[i].front : w[i].rear;
++		u8 out[8] = { w[i].len + 4, 2, w[i].cat, w[i].byte };
++
++		if (w[i].cat >= 0x0E || w[i].len < 1 || w[i].len > 4)
++			return -EPERM;		/* 0x0E and 0x0F reach the flash */
++		for (k = 0; k < w[i].len; k++)
++			out[4 + k] = v >> 8 * (w[i].len - 1 - k);
++		rc = q10_isp_xfer(out, 4 + w[i].len, NULL, 0);
++		if (rc) {
++			q20_cam_note("isp: %s: %02x,%02x = 0x%x: %d", what, w[i].cat, w[i].byte, v, rc);
++			return rc;
++		}
++	}
++	return 0;
++}
++
++static void q10_isp_rx_note(const char *line)
++{
++	q20_cam_note("%s", line);
++}
++
++/* Smallest, mean and largest value of each of the four bytes of a pixel pair. */
++static void q10_isp_measure(char *out, size_t n)
++{
++	u32 lo[4] = { 255, 255, 255, 255 }, hi[4] = { 0 }, sum[4] = { 0 }, pairs = q10_isp_frame_len / 4;
++	size_t i;
++
++	for (i = 0; i < q10_isp_frame_len; i++) {
++		u32 v = q10_isp_frame[i];
++
++		lo[i & 3] = min(lo[i & 3], v);
++		hi[i & 3] = max(hi[i & 3], v);
++		sum[i & 3] += v;
++	}
++	snprintf(out, n, "U %u/%u/%u Y %u/%u/%u V %u/%u/%u Y %u/%u/%u",
++		 lo[0], sum[0] / pairs, hi[0], lo[1], sum[1] / pairs, hi[1],
++		 lo[2], sum[2] / pairs, hi[2], lo[3], sum[3] / pairs, hi[3]);
++}
++
++static int q10_isp_picture(bool front)
++{
++	const void *data;
++	int seen, rc;
++	size_t len;
++
++	rc = q10_isp_words(q10_isp_preview, ARRAY_SIZE(q10_isp_preview), front, "preview set-up");
++	if (rc)
++		return rc;
++	rc = q10_rx_on(Q10_ISP_WIDTH * 2, Q10_ISP_HEIGHT, q10_isp_rx_note);
++	if (!rc) {
++		seen = atomic_read(&q10_isp_edges);
++		rc = q10_isp_words(q10_isp_go, ARRAY_SIZE(q10_isp_go), front, "preview");
++		if (!rc)
++			rc = q10_isp_done(seen, Q10_ISP_START_MS);
++		if (rc)
++			q20_cam_note("isp: no preview (%d)", rc);
++		else
++			rc = q10_isp_words(q10_isp_gone, ARRAY_SIZE(q10_isp_gone), front, "preview");
++		if (!rc)
++			rc = q10_rx_wait(Q10_ISP_FRAMES, Q10_ISP_FRAMES_MS);
++		seen = atomic_read(&q10_isp_edges);
++		if (!q10_isp_words(q10_isp_halt, ARRAY_SIZE(q10_isp_halt), front, "preview end"))
++			q10_isp_done(seen, 1000);
++		msleep(40);		/* the frame under way */
++	}
++	if (q10_rx_off(&data, &len) && !rc) {
++		q10_isp_frame = data;
++		q10_isp_frame_len = len;
++	} else if (!rc) {
++		rc = -EIO;
++	}
++	return rc;
++}
++
++enum { Q10_ISP_PROBE, Q10_ISP_RUN, Q10_ISP_REAR, Q10_ISP_FRONT };
++
+ /* Lock held. */
+-static int q10_isp_probe(bool start)
++static int q10_isp_probe(int what)
+ {
+ 	char verdict[200];
+-	int i, irq, rc;
++	int i, irq, n = 0, rc;
+ 	u32 v = 0;
+ 
+ 	q20_cam_st.probes++;
++	q10_isp_frame = NULL;
++	q10_isp_frame_len = 0;
+ 	memset(&q20_cam_last, 0, sizeof(q20_cam_last));
+ 	q20_cam_last.cam = Q10_ISP;
+ 	q20_cam_last.when = ktime_get();
+@@ -1780,17 +1917,27 @@ static int q10_isp_probe(bool start)
+ 		snprintf(verdict, sizeof(verdict), "isp: no version (%d)", rc);
+ 	else
+ 		snprintf(verdict, sizeof(verdict), "isp: M9MO answers, stored program version %04x", v);
+-	if (!rc && start) {
++	if (!rc && what != Q10_ISP_PROBE) {
+ 		rc = q10_isp_start();
+ 		snprintf(verdict + strlen(verdict), sizeof(verdict) - strlen(verdict),
+ 			 rc ? ", it did NOT start (%d)" : ", it runs", rc);
+ 	}
++	if (!rc && what >= Q10_ISP_REAR) {
++		n = scnprintf(verdict, sizeof(verdict), "isp: %s: ", what == Q10_ISP_FRONT ? "front" : "rear");
++		rc = q10_isp_picture(what == Q10_ISP_FRONT);
++		if (rc)
++			snprintf(verdict + n, sizeof(verdict) - n, "NO picture (%d)", rc);
++		else
++			n += scnprintf(verdict + n, sizeof(verdict) - n, "a picture, ");
++	}
+ 	q10_isp_power_down();
+ 	free_irq(irq, &q10_isp_wq);
+ 	q20_cam_last.powered_us = ktime_to_us(ktime_sub(ktime_get(), q20_cam_pw.t0));
+ 	q20_cam_note("isp: off, %d edges", atomic_read(&q10_isp_edges));
+ 	q10_isp_on = false;
+ 	q20_cam_pw.powered = false;
++	if (q10_isp_frame)
++		q10_isp_measure(verdict + n, sizeof(verdict) - n);
+ 	strlcpy(q20_cam_last.verdict, verdict, sizeof(q20_cam_last.verdict));
+ 	q20_cam_last.rc = rc;
+ 	q20_cam_log("%s", verdict);
+@@ -1972,9 +2119,13 @@ static ssize_t q20_cam_proc_write(struct file *file, const char __user *ubuf,
+ 	cmd = strim(buf);
+ 	mutex_lock(&q20_cam_lock);
+ 	if (q20_cam_q10 && !strcmp(cmd, "probe isp")) {
+-		rc = q10_isp_probe(false);
++		rc = q10_isp_probe(Q10_ISP_PROBE);
+ 	} else if (q20_cam_q10 && !strcmp(cmd, "start isp")) {
+-		rc = q10_isp_probe(true);
++		rc = q10_isp_probe(Q10_ISP_RUN);
++	} else if (q20_cam_q10 && !strcmp(cmd, "grab rear")) {
++		rc = q10_isp_probe(Q10_ISP_REAR);
++	} else if (q20_cam_q10 && !strcmp(cmd, "grab front")) {
++		rc = q10_isp_probe(Q10_ISP_FRONT);
+ 	} else if (q20_cam_q10 && strcmp(cmd, "read")) {
+ 		rc = -EINVAL;		/* the Classic's probes use pins that do other things on the Q10 */
+ 	} else if (!strcmp(cmd, "probe rear")) {
+@@ -2001,6 +2152,22 @@ static const struct file_operations q20_cam_proc_fops = {
+ 	.release = single_release,
+ };
+ 
++static ssize_t q10_isp_frame_read(struct file *file, char __user *ubuf, size_t count, loff_t *ppos)
++{
++	ssize_t rc;
++
++	mutex_lock(&q20_cam_lock);
++	rc = simple_read_from_buffer(ubuf, count, ppos, q10_isp_frame, q10_isp_frame_len);
++	mutex_unlock(&q20_cam_lock);
++	return rc;
++}
++
++static const struct file_operations q10_isp_frame_fops = {
++	.owner = THIS_MODULE,
++	.read = q10_isp_frame_read,
++	.llseek = default_llseek,
++};
++
+ /* ======================================================================== */
+ /* Start                                                                    */
+ /* ======================================================================== */
+@@ -2051,12 +2218,14 @@ static int __init q20_cam_init(void)
+ 		q20_cam_ready = true;
+ 		snprintf(q20_cam_state, sizeof(q20_cam_state),
+ 			 "prepared, nothing powered (echo %s > /proc/q20_cam)",
+-			 q20_cam_q10 ? "probe isp|start isp" : "probe rear|front");
++			 q20_cam_q10 ? "probe isp|start isp|grab rear|grab front" : "probe rear|front");
+ 	} else {
+ 		snprintf(q20_cam_state, sizeof(q20_cam_state), "no probe: no GSBI4 bus");
+ 	}
+ 	if (!proc_create("q20_cam", S_IRUSR | S_IWUSR, NULL, &q20_cam_proc_fops))
+ 		pr_err("q20: cam: no /proc/q20_cam\n");
++	if (q20_cam_q10 && !proc_create("q20_cam_frame", S_IRUSR, NULL, &q10_isp_frame_fops))
++		pr_err("q20: cam: no /proc/q20_cam_frame\n");
+ 	pr_info("q20: cam: %s\n", q20_cam_state);
+ 	return 0;
+ }
+-- 
+2.43.0
+

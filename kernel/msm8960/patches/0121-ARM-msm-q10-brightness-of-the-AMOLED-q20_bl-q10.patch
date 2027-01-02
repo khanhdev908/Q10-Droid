@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 31 Dec 2026 21:01:42 +0000
+Subject: [PATCH 121/121] ARM: msm: q10: brightness of the AMOLED (q20_bl=q10)
+
+The Q10 has no backlight chip: q20_bl=on found none and Android's slider
+did nothing.  q20_bl=q10 registers the same lcd-backlight LED and tells
+the panel how bright to be with the commands BB10 uses: the light-on time
+of register F8 below 110 nits, the gamma table FA (and the current curve
+C1) above, up to 500 nits.  0 switches the display off, the next level on.
+
+On the phone F8 and FA were tried from the shell: the panel follows them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01RM99k4GrWERrTZnCf4B24p
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ arch/arm/mach-msm/board-q10-panel.h   |  48 ++++++++++
+ arch/arm/mach-msm/board-q20-display.c | 123 ++++++++++++++++++++++++++
+ arch/arm/mach-msm/board-q20-input.c   |  23 ++++-
+ 3 files changed, 193 insertions(+), 1 deletion(-)
+ create mode 100644 arch/arm/mach-msm/board-q10-panel.h
+
+diff --git a/arch/arm/mach-msm/board-q10-panel.h b/arch/arm/mach-msm/board-q10-panel.h
+new file mode 100644
+index 00000000..5a739de7
+--- /dev/null
++++ b/arch/arm/mach-msm/board-q10-panel.h
+@@ -0,0 +1,48 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Copyright The bb2droid Authors */
++#ifndef __BOARD_Q10_PANEL_H
++#define __BOARD_Q10_PANEL_H
++
++#define Q10_FA_LEN	25
++#define Q10_C1_LEN	28
++
++/*
++ * Brightness levels of one Q10's AMOLED.  The first is what BB10 had in the
++ * panel of the first Q10 this ran on; up to 500 nits the full-scale values
++ * of FA (its last six bytes) and the curve in C1 (from its 13th byte) follow
++ * the straight lines BB10's display library uses.  BB10 also shifts the grey
++ * steps of FA a little between 110 and 300 nits, from factory values of each
++ * panel: devices/q10/scripts/q10-panel-record.sh records those tables.
++ * Sorted, the first at 110 nits.
++ */
++struct q10_panel_level {
++	int dnits;		/* tenths of a nit */
++	u8 fa[Q10_FA_LEN];
++	u8 c1[Q10_C1_LEN];
++};
++
++static const struct q10_panel_level q10_panel_levels[] = {
++	{ 1100,
++	  { 0x01, 0x5a, 0x44, 0x66, 0xb7, 0xa8, 0xa5, 0xa1, 0xbe, 0x98,
++	    0xbe, 0xcc, 0xb9, 0x9c, 0xab, 0x8d, 0xb8, 0xc3, 0xb1, 0x00,
++	    0x7f, 0x00, 0x75, 0x00, 0x8c },
++	  { 0x47, 0x53, 0x13, 0x53, 0x00, 0x00, 0x02, 0x57, 0x00, 0x00,
++	    0x03, 0xff, 0x00, 0x02, 0x06, 0x07, 0x0a, 0x0e, 0x10, 0x13,
++	    0x16, 0x1a, 0x1d, 0x20, 0x23, 0x27, 0x2a, 0x2d } },
++	{ 3250,
++	  { 0x01, 0x5a, 0x44, 0x66, 0xb7, 0xa8, 0xa5, 0xa1, 0xbe, 0x98,
++	    0xbe, 0xcc, 0xb9, 0x9c, 0xab, 0x8d, 0xb8, 0xc3, 0xb1, 0x00,
++	    0xaa, 0x00, 0x9e, 0x00, 0xb7 },
++	  { 0x47, 0x53, 0x13, 0x53, 0x00, 0x00, 0x02, 0x57, 0x00, 0x00,
++	    0x03, 0xff, 0x00, 0x02, 0x06, 0x07, 0x0a, 0x0e, 0x10, 0x13,
++	    0x16, 0x1a, 0x1d, 0x20, 0x23, 0x27, 0x2a, 0x2d } },
++	{ 5000,
++	  { 0x01, 0x5a, 0x44, 0x66, 0xb7, 0xa8, 0xa5, 0xa1, 0xbe, 0x98,
++	    0xbe, 0xcc, 0xb9, 0x9c, 0xab, 0x8d, 0xb8, 0xc3, 0xb1, 0x00,
++	    0xcd, 0x00, 0xc0, 0x00, 0xda },
++	  { 0x47, 0x53, 0x13, 0x53, 0x00, 0x00, 0x02, 0x57, 0x00, 0x00,
++	    0x03, 0xff, 0x18, 0x1d, 0x22, 0x27, 0x2d, 0x33, 0x3a, 0x41,
++	    0x48, 0x4f, 0x57, 0x5f, 0x67, 0x70, 0x79, 0x82 } },
++};
++
++#endif
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index e84872be..f334861f 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -3318,6 +3318,129 @@ static ssize_t q20_fb_flip_hist_store(struct device *dev, struct device_attribut
+ }
+ static DEVICE_ATTR(flip_hist, S_IRUGO | S_IWUSR, q20_fb_flip_hist_show, q20_fb_flip_hist_store);
+ 
++/* ---- brightness of the Q10's AMOLED --------------------------------------------------- */
++
++/*
++ * An AMOLED has no backlight: the panel itself is told how bright to be, the
++ * way BB10 does it (read from a running Q10).  0..500 nits:
++ *   FA  the gamma table for a brightness, then F7 03 00 to take it over
++ *   F8  its 18th parameter is how long the pixels are off in every frame,
++ *       0x02 = full light ... 0xb4 = none.  Below 110 nits BB10 keeps the
++ *       110-nit table and dims with this alone, so dark grey stays even
++ *   C1  the panel's own current limit, it changes with the brightness
++ * At 0 the display is switched off (28h) and with the next level on (29h).
++ * The commands go out in the blanking of the running video stream.  Nothing
++ * is stored in the panel: BB10 programs it anew when it starts.
++ */
++#include "board-q10-panel.h"
++
++#define Q10_BL_DUTY_NITS	110
++#define Q10_BL_F8_DUTY		18	/* index in the packet, F8 is 0 */
++
++static const u8 q10_bl_f8[] = {
++	0xf8, 0x36, 0x1b, 0x00, 0x00, 0x00, 0x82, 0x00, 0x1f, 0x74,
++	0x07, 0x12, 0x4f, 0x3a, 0x00, 0x00, 0x00, 0x20, 0x02, 0x04,
++	0x3a, 0x00, 0x00, 0x00, 0x02, 0x04, 0x04, 0x11, 0x19, 0xc0,
++	0xc1, 0x01, 0x81, 0xc1, 0x00, 0xc8, 0xc1, 0xd3, 0x01,
++};
++
++/* a + (b - a) * num / den, rounded, for 0 <= num <= den */
++static int q10_bl_mix(int a, int b, int num, int den)
++{
++	return (a * (den - num) + b * num + den / 2) / den;
++}
++
++/* The FA and C1 packets for @dnits (tenths of a nit), between two of the levels. */
++static void q10_bl_tables(int dnits, u8 *fa, u8 *c1)
++{
++	const struct q10_panel_level *a = q10_panel_levels, *b;
++	int i, num, den;
++
++	for (i = 1; i < ARRAY_SIZE(q10_panel_levels) - 1; i++)
++		if (dnits > q10_panel_levels[i].dnits)
++			a = &q10_panel_levels[i];
++	b = a + 1;
++	den = b->dnits - a->dnits;
++	num = clamp(dnits - a->dnits, 0, den);
++	fa[0] = 0xfa;
++	for (i = 0; i < 19; i++)
++		fa[1 + i] = q10_bl_mix(a->fa[i], b->fa[i], num, den);
++	/* the full-scale values are 16 bits, high byte first */
++	for (; i < Q10_FA_LEN; i += 2) {
++		int v = q10_bl_mix(a->fa[i] << 8 | a->fa[i + 1],
++				   b->fa[i] << 8 | b->fa[i + 1], num, den);
++
++		fa[1 + i] = v >> 8;
++		fa[2 + i] = v & 0xff;
++	}
++	/* only the curve in its second half differs between the levels */
++	c1[0] = 0xc1;
++	for (i = 0; i < Q10_C1_LEN; i++)
++		c1[1 + i] = q10_bl_mix(a->c1[i], b->c1[i], num, den);
++}
++
++/*
++ * Brightness 0..255 of the lights HAL.  Android's slider is already curved
++ * for a backlight; the power of 1.5 leaves enough steps at the dark end:
++ * 255 = 500 nits, 102 (Android's default) = 126 nits, 10 = 4 nits.
++ */
++int q20_fb_q10_brightness(int b);
++int q20_fb_q10_brightness(int b)
++{
++	static const u8 unlock[3][3] = {
++		{ 0xf0, 0x5a, 0x5a }, { 0xf1, 0x5a, 0x5a }, { 0xfc, 0x5a, 0x5a },
++	};
++	static const u8 update[] = { 0xf7, 0x03, 0x00 }, on = 0x29, off = 0x28;
++	static u8 old_fa[1 + Q10_FA_LEN], old_c1[1 + Q10_C1_LEN];
++	static bool awake;	/* unlocked and on */
++	struct q20_fb_dev *q = &q20fb;
++	u8 fa[1 + Q10_FA_LEN], c1[1 + Q10_C1_LEN], f8[sizeof(q10_bl_f8)];
++	int i, rc = 0, dnits, duty;
++
++	if (!q->pdev)
++		return -ENODEV;
++	b = clamp(b, 0, 255);
++	dnits = b ? max_t(int, int_sqrt(b * b * b / 100 * 151), 20) : 0;
++	dnits = min(dnits, 5000);
++	duty = min(dnits * 1000 / (Q10_BL_DUTY_NITS * 10), 1000);
++	memcpy(f8, q10_bl_f8, sizeof(f8));
++	f8[Q10_BL_F8_DUTY] = (180 - (178 * duty + 500) / 1000) & ~1;
++
++	mutex_lock(&q->lock);
++	if (!q->video_on || !q->clk_ready || !q20_fb_dsi_bus_on()) {
++		rc = -EAGAIN;
++		goto out;
++	}
++	if (!awake)
++		for (i = 0; i < ARRAY_SIZE(unlock) && !rc; i++)
++			rc = q20_fb_dsi_pkt(DT_GEN_LWRITE, unlock[i], sizeof(unlock[i]));
++	if (!rc && dnits) {
++		q10_bl_tables(max(dnits, Q10_BL_DUTY_NITS * 10), fa, c1);
++		if (memcmp(c1, old_c1, sizeof(c1))) {
++			rc = q20_fb_dsi_pkt(DT_GEN_LWRITE, c1, sizeof(c1));
++			if (!rc)
++				memcpy(old_c1, c1, sizeof(c1));
++		}
++		if (!rc && memcmp(fa, old_fa, sizeof(fa))) {
++			rc = q20_fb_dsi_pkt(DT_GEN_LWRITE, fa, sizeof(fa));
++			if (!rc)
++				rc = q20_fb_dsi_pkt(DT_DCS_LWRITE, update, sizeof(update));
++			if (!rc)
++				memcpy(old_fa, fa, sizeof(fa));
++		}
++	}
++	if (!rc)
++		rc = q20_fb_dsi_pkt(DT_GEN_LWRITE, f8, sizeof(f8));
++	if (!rc && !dnits)
++		rc = q20_fb_dsi_pkt(DT_DCS_WRITE, &off, 1);
++	else if (!rc && !awake)
++		rc = q20_fb_dsi_pkt(DT_DCS_WRITE, &on, 1);
++	awake = !rc && dnits;
++out:
++	mutex_unlock(&q->lock);
++	return rc;
++}
++
+ /* ---- init ---------------------------------------------------------------------------------- */
+ 
+ static char q20_fb_mode[160] __initdata = "off";
+diff --git a/arch/arm/mach-msm/board-q20-input.c b/arch/arm/mach-msm/board-q20-input.c
+index 0e6ea37f..e35b69d3 100644
+--- a/arch/arm/mach-msm/board-q20-input.c
++++ b/arch/arm/mach-msm/board-q20-input.c
+@@ -3203,6 +3203,10 @@ static void __init q20_oj_init(void)
+  * chip is first read, and nothing is registered and
+  * nothing written unless it answers and shows the bias and the backlight
+  * enabled.  Off by default: without q20_bl=on GSBI9 is not touched.
++ *
++ * q20_bl=q10 registers the same name for the BlackBerry Q10, which has no
++ * such chip: its AMOLED takes the brightness over DSI (board-q20-display.c)
++ * and GSBI9 is not touched for it.
+  */
+ #define Q20_BL_ADDR		0x31
+ #define Q20_BL_REG_ENABLE	0x01
+@@ -3214,7 +3218,14 @@ static void __init q20_oj_init(void)
+ #define Q20_BL_REG_REVISION	0x1f
+ #define Q20_BL_MAX		4095
+ 
++#ifdef CONFIG_Q20_FB
++int q20_fb_q10_brightness(int b);	/* board-q20-display.c */
++#else
++static int q20_fb_q10_brightness(int b) { return -ENODEV; }
++#endif
++
+ static bool q20_bl_enabled;
++static bool q20_bl_q10;			/* q20_bl=q10: the panel, not the LM3585 */
+ static int q20_bl_found = -1;		/* the level BB10 left */
+ static int q20_bl_want, q20_bl_set = -1;
+ static unsigned long q20_bl_writes, q20_bl_errors;
+@@ -3228,6 +3239,8 @@ static int __init q20_bl_setup(char *p)
+ 		return -EINVAL;
+ 	if (!strcmp(p, "on"))
+ 		q20_bl_enabled = true;
++	else if (!strcmp(p, "q10"))
++		q20_bl_enabled = q20_bl_q10 = true;
+ 	else if (strcmp(p, "off"))
+ 		return -EINVAL;
+ 	return 0;
+@@ -3244,7 +3257,8 @@ static void q20_bl_work_fn(struct work_struct *work)
+ 
+ 	if (level == q20_bl_set)
+ 		return;
+-	rc = q20_in_i2c_write(&q20_in_gsbi9, Q20_BL_ADDR, frame, sizeof(frame));
++	rc = q20_bl_q10 ? q20_fb_q10_brightness(b) :
++	     q20_in_i2c_write(&q20_in_gsbi9, Q20_BL_ADDR, frame, sizeof(frame));
+ 	q20_bl_writes++;
+ 	if (rc) {
+ 		q20_bl_errors++;
+@@ -3288,6 +3302,13 @@ static void __init q20_bl_init(void)
+ 		pr_err("q20: bl: no LED class in this kernel\n");
+ 		return;
+ 	}
++	if (q20_bl_q10) {
++		/* what BB10 left is not known: the first write sets everything */
++		q20_bl_led.brightness = q20_bl_want = 255;
++		rc = led_classdev_register(NULL, &q20_bl_led);
++		pr_info("q20: bl: /sys/class/leds/lcd-backlight for the Q10's AMOLED: %d\n", rc);
++		return;
++	}
+ 	if (!q20_in_bus_up(&q20_in_gsbi9))
+ 		return;
+ 	rc = q20_in_i2c_read(&q20_in_gsbi9, Q20_BL_ADDR, Q20_BL_REG_REVISION,
+-- 
+2.43.0
+

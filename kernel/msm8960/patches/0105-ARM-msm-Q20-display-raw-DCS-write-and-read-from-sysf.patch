@@ -1,0 +1,92 @@
+From 814b345ed400f199b7cd808e6f7df378e8d7b775 Mon Sep 17 00:00:00 2001
+From: x <a@b>
+Date: Fri, 11 Dec 2026 20:16:41 +0000
+Subject: [PATCH] ARM: msm: Q20: display raw DCS write and read from sysfs
+
+For panels other than the Classic's (the Q10 has an AMOLED):
+/sys/devices/platform/q20-fb/dcs takes "w 51 ff" (DCS write) and "r 52"
+(read one byte, the result is in dmesg). Used to find out how the panel's
+brightness is set.
+
+Signed-off-by: Tony <noreply@example.invalid>
+---
+ arch/arm/mach-msm/board-q20-display.c | 56 +++++++++++++++++++++++++++
+ 1 file changed, 56 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-q20-display.c b/arch/arm/mach-msm/board-q20-display.c
+index c448b3d9..ca7aa054 100644
+--- a/arch/arm/mach-msm/board-q20-display.c
++++ b/arch/arm/mach-msm/board-q20-display.c
+@@ -3027,6 +3027,61 @@ static ssize_t q20_fb_stats_show(struct device *dev, struct device_attribute *at
+ 		q->n_scan, q->scan_cur, q->n_flip, q->n_flip_bad, q->n_flip_revert);
+ }
+ 
++/*
++ * Raw DCS from the shell, for panels that are not the Classic's (the Q10 has an
++ * AMOLED).  Writes:  echo "w 51 ff" > dcs     (1 byte: DCS short write, 2: short
++ * write with one parameter, more: long write).  Reads:  echo "r 52" > dcs.
++ * The result is in dmesg.  Values are hex.
++ */
++static ssize_t q20_fb_dcs_store(struct device *dev, struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct q20_fb_dev *q = &q20fb;
++	u8 d[32];
++	char line[128], *p, *tok;
++	unsigned long v;
++	int n = 0, rc = 0, dummy;
++
++	if (count >= sizeof(line))
++		return -EINVAL;
++	memcpy(line, buf, count);
++	line[count] = 0;
++	p = strim(line);
++	if ((*p != 'w' && *p != 'r') || p[1] != ' ')
++		return -EINVAL;
++	tok = p;
++	p += 2;
++	while ((p = skip_spaces(p)) && *p) {
++		char *e = p;
++
++		while (*e && *e != ' ')
++			e++;
++		if (*e)
++			*e++ = 0;
++		if (n >= sizeof(d) || kstrtoul(p, 16, &v) || v > 0xff)
++			return -EINVAL;
++		d[n++] = v;
++		p = e;
++	}
++	if (!n)
++		return -EINVAL;
++	mutex_lock(&q->lock);
++	if (!q->clk_ready || !q20_fb_dsi_bus_on()) {
++		mutex_unlock(&q->lock);
++		return -EAGAIN;
++	}
++	if (*tok == 'r') {
++		rc = q20_fb_read_and_log(d[0], "dcs", &dummy);
++		rc = rc < 0 ? rc : 0;
++	} else {
++		rc = q20_fb_dsi_pkt(n == 1 ? DT_DCS_WRITE : n == 2 ? DT_DCS_WRITE1 : DT_DCS_LWRITE, d, n);
++		pr_info("dcs: write %02Xh (%d byte%s): %d\n", d[0], n, n == 1 ? "" : "s", rc);
++	}
++	mutex_unlock(&q->lock);
++	return rc ? rc : count;
++}
++static DEVICE_ATTR(dcs, S_IWUSR, NULL, q20_fb_dcs_store);
++
+ static DEVICE_ATTR(cmd, S_IWUSR, NULL, q20_fb_cmd_store);
+ static DEVICE_ATTR(stats, S_IRUGO, q20_fb_stats_show, NULL);
+ 
+@@ -3139,6 +3194,7 @@ static int __init q20_fb_init(void)
+ 	}
+ 	if (device_create_file(&q->pdev->dev, &dev_attr_cmd) ||
+ 	    device_create_file(&q->pdev->dev, &dev_attr_stats) ||
++	    device_create_file(&q->pdev->dev, &dev_attr_dcs) ||
+ 	    device_create_file(&q->pdev->dev, &dev_attr_flip_hist))
+ 		pr_err("sysfs files missing\n");
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The bb2droid Authors
+#
+# BlackBerry Q10: the camera devices of kernel patch 0118 for the camera HAL camera.q10, which runs as cameraserver in
+# android.hardware.camera.provider@2.4-service. Installed as /vendor/etc/init/init.q10.camera.rc. A kernel without
+# q20_cam=q10 has no such devices; these lines then fail with a log line and nothing else happens.
+
+on early-boot
+    chown cameraserver camera /dev/video0
+    chmod 0660 /dev/video0
+    chown cameraserver camera /dev/video1
+    chmod 0660 /dev/video1
