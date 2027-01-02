@@ -14,11 +14,13 @@
 # words are running, the GPU clock, and moves the brightness three times the way Android does (then puts it back).
 # -Gpu switches PLL2 on and moves the running GPU from 192 to 266 MHz until the next reboot, only from the exact state the
 # kernel leaves (patch 0120), and measures the clock; if the measurement is wrong it goes back.
+# -Power measures how long the processors rest, then lets the GPU's clock stop while it has nothing to draw (patch 0123,
+# until the next reboot), swipes, switches the screen off and on, and measures again; a GPU error in the log switches it back.
 #
-#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Boot | -Gpu | -Photo rear] [-Out file.txt]
-param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [switch]$Boot, [switch]$Gpu, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
+#   powershell -ExecutionPolicy Bypass -File q10-com-log.ps1 [-Port COM6] [-Camera | -Net | -Web | -Mtu | -Dim | -Boot | -Gpu | -Power | -Photo rear] [-Out file.txt]
+param([string]$Port = '', [string]$Out = '', [switch]$Camera, [switch]$Net, [switch]$Web, [switch]$Mtu, [switch]$Dim, [switch]$Boot, [switch]$Gpu, [switch]$Power, [ValidateSet('', 'rear', 'front')][string]$Photo = '')
 if (-not $Out -and $Photo) { $Out = "$env:USERPROFILE\q10-$Photo.txt" }
-if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Gpu) { 'q10-gpu.txt' } elseif ($Boot) { 'q10-boot.txt' } elseif ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
+if (-not $Out) { $Out = "$env:USERPROFILE\" + $(if ($Power) { 'q10-power.txt' } elseif ($Gpu) { 'q10-gpu.txt' } elseif ($Boot) { 'q10-boot.txt' } elseif ($Dim) { 'q10-dim.txt' } elseif ($Mtu) { 'q10-mtu.txt' } elseif ($Web) { 'q10-web.txt' } elseif ($Net) { 'q10-net.txt' } elseif ($Camera) { 'q10-camera.txt' } else { 'q10-audio.txt' }) }
 
 if (-not $Port) {
     $dev = Get-PnpDevice -PresentOnly | Where-Object {
@@ -139,6 +141,19 @@ if ($Gpu) {
         'v=$(echo "$m" | sed "s/ *Hz.*//;s/.* //"); [ "$v" -gt 255000000 ] 2>/dev/null && [ "$v" -lt 275000000 ] && echo GPU_266_OK || { [ $ok = 1 ] && w 080 0x80ff05a5; echo GPU_BACK; hz; }',
         'for i in 1 2 3 4 5 6; do input swipe 360 600 360 200 200; input swipe 360 200 360 600 200; done; hz; g 334; dmesg | tail -30')
     $say = @{ 7 = 'Nhin man hinh Q10 xem co vo hinh hay treo khong' }
+}
+if ($Power) {
+    $commands = @(
+        'uptime; cat /proc/version; grep -o "q20_idle=[a-z]*\|q20_screenoff=[a-z]*" /proc/cmdline; head -6 /proc/q20_idle',
+        'S=/sys/class/power_supply; G=/sys/module/board_q20_gpu/parameters/gate; rest() { sed -n "s/^cpu\([01]\) .*wfi_ms \([0-9]*\) .*/\2/p" /proc/q20_idle; }; gpu() { grep "^gate:" /proc/q20_gpu; }; bat() { echo "usb $(cat $S/usb/online) uA $(cat $S/battery/current_avg) uV $(cat $S/battery/voltage_now) temp $(cat $S/battery/temp)"; grep "^tsens[0-9]" /proc/q20_batt | cut -c1-60; }; m() { set -- $(rest); sleep 15; set -- $1 $2 $(rest); echo "REST $4 cpu0 $((($3 - $1) / 150))% cpu1 $((($4 - $2) / 150))%"; gpu; bat; }; cat $G',
+        'input keyevent KEYCODE_WAKEUP; input keyevent KEYCODE_HOME; sleep 3; m',
+        'n0=$(dmesg | grep -c -i "kgsl.*\(hang\|fault\|timeout\|fail\)"); echo 1 > $G; cat $G; gpu; for i in 1 2 3 4 5 6; do input swipe 360 600 360 200 200; input swipe 360 200 360 600 200; done; gpu',
+        'for i in 1 2 3; do input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP; sleep 1; input swipe 360 600 360 200 200; done; gpu',
+        'input keyevent KEYCODE_HOME; sleep 3; m',
+        'input keyevent KEYCODE_SLEEP; sleep 3; m; head -12 /proc/q20_screenoff; input keyevent KEYCODE_WAKEUP',
+        'n1=$(dmesg | grep -c -i "kgsl.*\(hang\|fault\|timeout\|fail\)"); if [ "$n1" = "$n0" ] && grep -q "^gate: on" /proc/q20_gpu; then echo GPU_GATE_OK; else echo 0 > $G; echo GPU_GATE_BACK $n0 $n1; fi; dmesg | grep -i -e kgsl -e "q20: idle" -e "q20: gpu" | tail -40')
+    $say = @{ 4 = 'Nhin man hinh Q10: no tu vuot len xuong, xem co giat hay soc khong'; 5 = 'Man hinh tat roi bat lai 3 lan, xem co vo hinh khong'
+        7 = 'Man hinh tat khoang 20 giay roi bat lai' }
 }
 if ($Photo) {
     $commands = @(

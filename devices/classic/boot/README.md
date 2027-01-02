@@ -158,6 +158,7 @@ the HAL in the build record) while the last `q20_bt=` word of the command line i
 | `fbcon=map:9` | Standard kernel switch: maps the text console to a framebuffer that does not exist, so that it never draws over the screen |
 | `q20_gpu=kgsl` | Brings up the Adreno 225 and registers the kgsl and ION devices. Accepted: `off`, `probe`, `kgsl`, `manual` |
 | `q20_gpu_mhz=192` | GPU core clock of 192 MHz (or 266 MHz with `266`, tried on a Q10) instead of 128 MHz, only when the core voltage reads high enough |
+| `q20_gpu_gate=on` | The GPU's core clock stops while it has nothing to draw (`off` is the default; `/sys/module/board_q20_gpu/parameters/gate` changes it at run time). Not run on a phone yet |
 | `kgsl.mmutype=gpummu` | The GPU uses its own MMU instead of the IOMMU |
 | `kgsl.perprocess=1` | One GPU page table per process instead of one shared by all (stronger isolation) |
 | `board_q20_display.flip=4` | Reserves four scan-out buffers so that the composer can page-flip instead of copying |
